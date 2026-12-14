@@ -12,6 +12,9 @@ class Put extends StandardRequest {
 	 * @param cp the connection parameters as specified here:
 	 * http://docs.groovy-lang.org/latest/html/groovy-jdk/java/net/URL.html#getText(java.util.Map)
 	 * https://mrhaki.blogspot.it/2011/09/groovy-goodness-use-connection.html
+	 * <p>
+	 * Next to the binary constructor a null body is ambiguous for Groovy:
+	 * pass (String) null, or use the map constructor.
 	 */
 	Put (
 		URL url,
@@ -29,13 +32,33 @@ class Put extends StandardRequest {
 	}
 
 	/**
+	 * Primary Constructor of a binary body
+	 * <p>
+	 * @param url the URL to connect to
+	 * @param bytes the binary body to be passed to the url as it is, for example
+	 * a photo or a PDF: give its Content-Type in the headers of params
+	 * @param params the connection parameters, as for the text constructor
+	 * @param proxy: an instance of the java.net.Proxy class or its local subtypes HttpProxy, HttpAuthProxy
+	 */
+	Put (
+		URL url,
+		byte[] bytes,
+		Map params,
+		Proxy proxy
+	) {
+		this(url, (String) null, params, proxy)
+		this.withBytes(bytes)
+	}
+
+	/**
 	 * Secondary Canonical Constructor
 	 * <p>
 	 * @param params containing:
 	 * - url: the URL to connect to
 	 */
 	Put(URL url) {
-		this(url, null, [:], null)
+		// typed: a bare null would be ambiguous between the text and binary constructors
+		this(url, (String) null, [:], null)
 	}
 
 	/**
@@ -44,6 +67,8 @@ class Put extends StandardRequest {
 	 * @param params containing:
 	 * - url: the URL to connect to
 	 * - body: the string body to be passed to the url
+	 * - bytes: the binary body to be passed to the url as it is, for example a
+	 *   photo or a PDF: give its Content-Type in headers. It cannot be combined with body
 	 * - headers: custom headers to be sent with the request in Map format
 	 * - connectTimeout: milliseconds to wait before closing the outgoing connection
 	 * - readTimeout: milliseconds to wait before reading the response
@@ -55,7 +80,8 @@ class Put extends StandardRequest {
 	Put(Map params) {
 		this (
 			params.url,
-			params.body,
+			// typed: a missing body still chooses the text constructor
+			(String) params.body,
 			(params.parameters ?: [:]) << [
 				connectTimeout: params.connectTimeout,
 				readTimeout: params.readTimeout,
@@ -64,6 +90,7 @@ class Put extends StandardRequest {
 			],
 			params.proxy
 		)
+		this.withBytes(params.bytes)
 	}
 
 }
