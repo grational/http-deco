@@ -240,6 +240,53 @@ class RedirectionsUSpec extends Specification {
 			response.url()  == destination.toURL()
 	}
 
+	def "Should drop a binary body when receiving a 303 See Other redirect"() {
+		given:
+			String postPath = "/303/binary"
+			String postUrl = "${http.origin}${postPath}"
+			String destinationPath = "/303/binary/get"
+			String destination = "${http.origin}${destinationPath}"
+		and:
+			http.stubFor (
+				post(urlPathEqualTo(postPath))
+				.willReturn (
+					aResponse()
+						.withStatus(HTTP_SEE_OTHER)
+						.withHeader("Location", destination)
+				)
+			)
+		and:
+			http.stubFor (
+				get(urlPathEqualTo(destinationPath))
+				.willReturn (
+					okJson('{"method": "GET"}')
+				)
+			)
+
+		when:
+			HttpResponse response = new Redirections (
+				new Post (
+					url: postUrl.toURL(),
+					bytes: [1, 2, 3] as byte[],
+					headers: [
+						'Content-Type': 'application/octet-stream'
+					]
+				)
+			).connect()
+
+		then:
+			http.verify (
+				1,
+				getRequestedFor (
+					urlPathEqualTo(destinationPath)
+				)
+			)
+		and:
+			response.code() == HTTP_OK
+			response.text() == '{"method": "GET"}'
+			response.url()  == destination.toURL()
+	}
+
 	def "Should preserve HEAD method when receiving a 303 See Other redirect"() {
 		given:
 			String headPath = "/303/head"

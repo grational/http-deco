@@ -42,6 +42,7 @@ image::images/logo-2x.png[width=800]
 * Easy disabling of exceptions for failed requests
 * Straightforward support for adding headers to requests
 * Straightforward support for adding cookies to requests
+* Binary request bodies (POST, PUT) sent as they are
 ```
 
 ## **Installation**
@@ -195,3 +196,34 @@ Use body retries for replayable operations. For an operation that may already
 have changed remote state, the fourth constructor argument `false` keeps the
 previous connection-only policy, for example
 `new Retry(request, 3, delay, false)`.
+
+
+== Sending a binary body
+
+Pass a `byte[]` as `bytes` to `Post` or `Put` to send it as it is, for example
+a photo or a PDF. Give its media type in the `Content-Type` header: a binary
+body keeps it exactly as given, without the charset that a text `body` adds.
+Without a `Content-Type`, `HttpURLConnection` labels a POST body
+`application/x-www-form-urlencoded`. A request takes either `body` or `bytes`,
+not both.
+
+```groovy
+import it.grational.http.request.Post
+
+def response = new Post (
+	url: 'https://example.com/documents'.toURL(),
+	bytes: new File('photo.jpg').bytes,
+	headers: ['Content-Type': 'image/jpeg'],
+	connectTimeout: 5000,
+	readTimeout: 30000
+).connect()
+
+byte[] content = response.bytes()
+```
+
+The positional constructors take the bytes too, as in
+`new Post(url, bytes, [headers: ['Content-Type': 'image/jpeg']], null)`. Next
+to the text constructor, a `null` body passed positionally is ambiguous for
+Groovy: `new Post(url, null, params, proxy)`, or a `String` variable that is
+`null`, fails with "Ambiguous method overloading". Pass `(String) null`, or use
+the map constructor, which takes a missing body as before.

@@ -4,6 +4,7 @@ import spock.lang.*
 import it.grational.http.header.Authorization
 import it.grational.specification.MockServer
 import it.grational.url.StructuredURL
+import static java.nio.charset.StandardCharsets.*
 
 // wiremock imports
 import static com.github.tomakehurst.wiremock.client.WireMock.*
@@ -233,6 +234,180 @@ class PostUSpec extends Specification {
 		and:
 			response.code() == ms.ok.code
 			response.text() == ms.ok.body
+	}
+
+	def "Should send a binary body as it is with the Content-Type given"() {
+		given:
+			String binaryPath = '/binary/path'
+			// every byte value: 0x80-0xFF alone are not valid UTF-8, a text round trip would alter them
+			byte[] photo = (0..255).collect { it as byte } as byte[]
+			String contentType = 'image/jpeg'
+		and:
+			ms.stubFor (
+				post(urlPathEqualTo(binaryPath))
+				.willReturn (
+					okJson(ms.ok.body)
+				)
+			)
+
+		when:
+			def response = new Post (
+				url: "${ms.origin}${binaryPath}".toURL(),
+				bytes: photo,
+				headers: [
+					'Content-Type': contentType
+				]
+			).connect()
+
+		then:
+			ms.verify (
+				1,
+				postRequestedFor (
+					urlPathEqualTo(binaryPath)
+				)
+				.withHeader (
+					'Content-Type',
+					equalTo(contentType)
+				)
+				.withRequestBody (
+					binaryEqualTo(photo)
+				)
+			)
+		and:
+			response.code() == ms.ok.code
+			response.text() == ms.ok.body
+	}
+
+	def "Should send a binary body given to the positional constructor as it is"() {
+		given:
+			String binaryPath = '/positional/binary/path'
+			byte[] photo = (0..255).collect { it as byte } as byte[]
+			String contentType = 'image/png'
+		and:
+			ms.stubFor (
+				post(urlPathEqualTo(binaryPath))
+				.willReturn (
+					okJson(ms.ok.body)
+				)
+			)
+
+		when:
+			def response = new Post (
+				"${ms.origin}${binaryPath}".toURL(),
+				photo,
+				[
+					headers: [
+						'Content-Type': contentType
+					]
+				],
+				null
+			).connect()
+
+		then:
+			ms.verify (
+				1,
+				postRequestedFor (
+					urlPathEqualTo(binaryPath)
+				)
+				.withHeader (
+					'Content-Type',
+					equalTo(contentType)
+				)
+				.withRequestBody (
+					binaryEqualTo(photo)
+				)
+			)
+		and:
+			response.code() == ms.ok.code
+	}
+
+	def "Should hit the target endpoint with a POST request without a payload built by the #constructor constructor"() {
+		given:
+			String emptyPath = "/empty/${constructor.replace(' ', '-')}"
+			URL emptyUrl = "${ms.origin}${emptyPath}".toURL()
+		and:
+			ms.stubFor (
+				post(urlPathEqualTo(emptyPath))
+				.willReturn (
+					okJson(ms.ok.body)
+				)
+			)
+
+		when:
+			def response = request(emptyUrl).connect()
+
+		then:
+			ms.verify (
+				1,
+				postRequestedFor (
+					urlPathEqualTo(emptyPath)
+				)
+			)
+		and:
+			response.code() == ms.ok.code
+
+		where:
+			constructor          | request
+			'url'                | { URL u -> new Post(u) }
+			'map'                | { URL u -> new Post(url: u) }
+			'string typed null'  | { URL u -> new Post(u, (String) null, [:], null) }
+			'bytes typed null'   | { URL u -> new Post(u, (byte[]) null, [:], null) }
+	}
+
+	def "Should still encode a string body with the #charset charset named in its Content-Type"() {
+		given:
+			String textPath = "/text/${charset.name()}"
+			String text = 'caffè, perché'
+		and:
+			ms.stubFor (
+				post(urlPathEqualTo(textPath))
+				.willReturn (
+					okJson(ms.ok.body)
+				)
+			)
+
+		when:
+			new Post (
+				url: "${ms.origin}${textPath}".toURL(),
+				body: text,
+				headers: [
+					'Content-Type': 'text/plain'
+				],
+				parameters: [
+					charset: charset
+				]
+			).connect()
+
+		then:
+			ms.verify (
+				1,
+				postRequestedFor (
+					urlPathEqualTo(textPath)
+				)
+				.withHeader (
+					'Content-Type',
+					equalToIgnoreCase("text/plain; charset=${charset.name()}")
+				)
+				.withRequestBody (
+					binaryEqualTo(text.getBytes(charset))
+				)
+			)
+
+		where:
+			charset << [UTF_8, ISO_8859_1]
+	}
+
+	def "Should refuse a POST request with both a string body and a binary one"() {
+		when:
+			new Post (
+				url: ms.url,
+				body: 'text',
+				bytes: [1, 2, 3] as byte[]
+			)
+
+		then:
+			def exception = thrown(IllegalArgumentException)
+			exception.message == '[Post] body and bytes cannot be combined'
 	}
 
 }

@@ -34,6 +34,7 @@ abstract class StandardRequest implements HttpRequest {
 	protected URL       url
 	protected Charset   charset = Constants.defaultCharset
 	protected String    body
+	protected byte[]    bytes
 	protected Map       parameters
 	protected Proxy     proxy
 
@@ -88,7 +89,12 @@ abstract class StandardRequest implements HttpRequest {
 			if (this.parameters.cookies)
 				setRequestProperty('Cookie',assembleCookies(this.parameters.cookies))
 
-			if (this.body) {
+			if (this.bytes) {
+				doOutput = true
+				outputStream.withStream { OutputStream stream ->
+					stream.write(this.bytes)
+				}
+			} else if (this.body) {
 				doOutput = true
 				outputStream.withWriter(charset.name()) { writer ->
 					writer.write(this.body)
@@ -104,7 +110,13 @@ abstract class StandardRequest implements HttpRequest {
 		return result
 	}
 
+	/**
+	 * Append the charset of a text body to its Content-Type.
+	 * A binary body keeps the Content-Type exactly as given.
+	 */
 	protected void appendContentTypeCharset(Map headers = [:]) {
+		if ( this.bytes != null )
+			return
 		if ( !headers['Content-Type'] )
 			return
 		if ( headers['Content-Type'].contains('charset') )
@@ -241,6 +253,19 @@ abstract class StandardRequest implements HttpRequest {
 	}
 
 	/**
+	 * Carry a binary body, written as it is: no charset encoding.
+	 * A request carries either a text body or a binary one.
+	 */
+	protected HttpRequest withBytes(byte[] bytes) {
+		if ( bytes != null && this.body != null )
+			throw new IllegalArgumentException (
+				"[${this.class.simpleName}] body and bytes cannot be combined"
+			)
+		this.bytes = bytes
+		return this
+	}
+
+	/**
 	 * Replace basic authentication credentials using literal, unencoded values.
 	 */
 	@Override
@@ -275,6 +300,8 @@ abstract class StandardRequest implements HttpRequest {
 		r += "\nurl: ${this.url}"
 		if (this.body)
 			r += "\nbody: ${this.body}"
+		if (this.bytes != null)
+			r += "\nbody: ${this.bytes.length} bytes"
 		if (this.parameters)
 			r += "\nparameters: ${this.parameters}"
 		r += "\nproxy: ${this.proxy}"
