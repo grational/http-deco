@@ -42,6 +42,7 @@ image::images/logo-2x.png[width=800]
 * Easy disabling of exceptions for failed requests
 * Straightforward support for adding headers to requests
 * Straightforward support for adding cookies to requests
+* Text and binary request bodies for POST and PUT
 ```
 
 ## **Installation**
@@ -171,6 +172,65 @@ def response = new Cache (
 )
 ```
 
+
+== Sending binary data
+
+From version 6.0.0, pass a string or a `byte[]` as `body` to the map
+constructor of `Post` or `Put`. Use the same key for both. The positional
+constructors still accept text and an untyped `null`.
+
+```groovy
+import it.grational.http.request.Post
+
+byte[] photo = new File('photo.jpg').bytes
+def response = new Post (
+	url: 'https://example.com/convert'.toURL(),
+	body: photo,
+	headers: [
+		'Content-Type': 'image/jpeg',
+		'Accept': 'image/jpeg'
+	],
+	connectTimeout: 5000,
+	readTimeout: 30000
+).connect()
+
+byte[] converted = response.bytes()
+```
+
+Set `Content-Type` to the media type expected by the server. Binary requests
+preserve that header and send a snapshot of the bytes. A zero-length array
+sends an explicit empty body. Omitting `body` leaves it absent. For text,
+`parameters.charset` selects the encoding and defaults to UTF-8 (Unicode
+Transformation Format, 8-bit). The binary representation stays in memory,
+so account for the snapshot when sizing large uploads.
+
+`Redirections` discards the body and its media type on 303 and keeps them on
+307 and 308. Only wrap requests in `Retry` if replay is safe.
+
+== Signing requests
+
+`AwsSignV4` signs the bytes sent by the wrapped request, including the actual
+text encoding. For Amazon Simple Storage Service (S3) the same SHA-256
+(Secure Hash Algorithm, 256-bit) digest goes into `X-Amz-Content-Sha256`.
+A non-default port is part of the signed host. Wrap the request directly
+in the signer before adding a retry policy.
+
+```groovy
+import it.grational.http.request.AwsSignV4
+import it.grational.http.request.Put
+
+def request = new Put (
+	url: new URI(System.getenv('UPLOAD_URL')).toURL(),
+	body: new File('document.pdf').bytes,
+	headers: ['Content-Type': 'application/pdf']
+)
+def response = new AwsSignV4(request).connect()
+```
+
+The one-argument signer reads `AWS_SERVICE`, `AWS_DEFAULT_REGION`,
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and the optional
+`AWS_SESSION_TOKEN` from the environment. Avoid logging request headers
+that contain credentials.
 
 == Reading a retried response
 

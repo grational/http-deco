@@ -34,6 +34,7 @@ abstract class StandardRequest implements HttpRequest {
 	protected URL       url
 	protected Charset   charset = Constants.defaultCharset
 	protected String    body
+	private byte[]      binaryBody
 	protected Map       parameters
 	protected Proxy     proxy
 
@@ -88,10 +89,11 @@ abstract class StandardRequest implements HttpRequest {
 			if (this.parameters.cookies)
 				setRequestProperty('Cookie',assembleCookies(this.parameters.cookies))
 
-			if (this.body) {
+			byte[] content = this.bodyBytes()
+			if (content != null) {
 				doOutput = true
-				outputStream.withWriter(charset.name()) { writer ->
-					writer.write(this.body)
+				outputStream.withStream { OutputStream stream ->
+					stream.write(content)
 				}
 			} else {
 				connect()
@@ -104,12 +106,41 @@ abstract class StandardRequest implements HttpRequest {
 		return result
 	}
 
+	/** Keep a snapshot for signing and for subsequent attempts. */
+	protected void assignBody(Map params) {
+		if (params.containsKey('bytes'))
+			throw new IllegalArgumentException('Use body for binary content. The bytes parameter is unsupported.')
+		def content = params.body
+		if (content instanceof byte[]) {
+			binaryBody = Arrays.copyOf(content, content.length)
+			body = null
+		} else {
+			body = content
+			binaryBody = null
+		}
+	}
+
+	/** Encode text after subclasses have selected their charset and finalized the body. */
+	protected byte[] bodyBytes() {
+		if (binaryBody != null)
+			return binaryBody
+		return body ? body.getBytes(charset) : null
+	}
+
+	protected void clearBody() {
+		body = null
+		binaryBody = null
+		parameters.headers = parameters.headers?.findAll { key, value ->
+			!key.equalsIgnoreCase('Content-Type')
+		}
+	}
+
 	protected void appendContentTypeCharset(Map headers = [:]) {
-		if ( !headers['Content-Type'] )
+		if (binaryBody != null)
 			return
-		if ( headers['Content-Type'].contains('charset') )
-			return
-		headers['Content-Type'] += "; charset=${this.charset.name().toLowerCase()}"
+		def key = headers.keySet().find { it.equalsIgnoreCase('Content-Type') }
+		if (key && headers[key] && !(headers[key] =~ /(?i)\bcharset\s*=/))
+			headers[key] += "; charset=${charset.name().toLowerCase(Locale.ROOT)}"
 	}
 
 	private void enableCookieManagementIfNeeded() {
@@ -275,6 +306,8 @@ abstract class StandardRequest implements HttpRequest {
 		r += "\nurl: ${this.url}"
 		if (this.body)
 			r += "\nbody: ${this.body}"
+		if (binaryBody != null)
+			r += "\nbody: ${binaryBody.length} bytes"
 		if (this.parameters)
 			r += "\nparameters: ${this.parameters}"
 		r += "\nproxy: ${this.proxy}"

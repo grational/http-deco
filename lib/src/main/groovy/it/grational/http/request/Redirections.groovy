@@ -71,8 +71,7 @@ class Redirections extends FunctionalRequest {
 			if ( request.method != 'HEAD' ) {
 				request.method = 'GET'
 			}
-			request.body = null
-			request.parameters.headers?.remove('Content-Type')
+			request.clearBody()
 		}
 		return request
 	}

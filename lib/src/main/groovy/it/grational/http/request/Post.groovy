@@ -43,7 +43,7 @@ class Post extends StandardRequest {
 	 * <p>
 	 * @param params containing:
 	 * - url: the URL to connect to
-	 * - body: the string body to be passed to the url
+	 * - body: text encoded with parameters.charset, or a byte[] sent unchanged
 	 * - headers: custom headers to be sent with the request in Map format
 	 * - connectTimeout: milliseconds to wait before closing the outgoing connection
 	 * - readTimeout: milliseconds to wait before reading the response
@@ -55,7 +55,7 @@ class Post extends StandardRequest {
 	Post(Map params) {
 		this (
 			params.url,
-			params.body,
+			null,
 			(params.parameters ?: [:]) << [
 				connectTimeout: params.connectTimeout,
 				readTimeout: params.readTimeout,
@@ -64,6 +64,7 @@ class Post extends StandardRequest {
 			],
 			params.proxy
 		)
+		assignBody(params)
 	}
 
 }

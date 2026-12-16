@@ -1,13 +1,11 @@
 package it.grational.http.request
 
 import it.grational.http.response.HttpResponse
-import it.grational.http.shared.Constants
 import java.net.URLEncoder
 import java.net.URL
 import java.time.format.DateTimeFormatter
 import java.time.Instant
-import java.time.ZoneId
-import java.time.LocalDate
+import java.time.ZoneOffset
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import java.util.regex.Pattern
@@ -38,7 +36,7 @@ class AwsSignV4 extends FunctionalRequest {
 			System.getenv('AWS_ACCESS_KEY_ID'),
 			System.getenv('AWS_SECRET_ACCESS_KEY'),
 			System.getenv('AWS_SESSION_TOKEN'),
-			iso8601Date(),
+			null,
 			iso8601Timestamp()
 		)
 	}
@@ -74,7 +72,7 @@ class AwsSignV4 extends FunctionalRequest {
 			acc,
 			secr,
 			System.getenv('AWS_SESSION_TOKEN'),
-			iso8601Date(),
+			null,
 			iso8601Timestamp()
 		)
 	}
@@ -95,13 +93,15 @@ class AwsSignV4 extends FunctionalRequest {
 		this.accessKeyId = acc ?: { throw new IllegalArgumentException("[${this.class.simpleName}] access key id parameter must be valid") }()
 		this.secretAccessKey = secr ?: { throw new IllegalArgumentException("[${this.class.simpleName}] secret access key parameter must be valid") }()
 		this.sessionToken = sess
-		this.iso8601Date = date
+		this.iso8601Date = date ?: timestamp.take(8)
 		this.iso8601Timestamp = timestamp
 	}
 
 	@Override
 	public HttpResponse connect() {
-		this.enrichHeaders()
+		byte[] payload = origin.bodyBytes()
+		String payloadHash = (payload != null ? payload : new byte[0]).digest(DIGEST_ALGORITHM)
+		enrichHeaders(payloadHash)
 		this.withHeader (
 			'Authorization',
 			String.join(' ',
@@ -109,50 +109,34 @@ class AwsSignV4 extends FunctionalRequest {
 				String.join(', ',
 					"Credential=${accessKeyId}/${iso8601Date}/${region}/${service}/${AWS4_REQUEST}",
 					"SignedHeaders=${signedHeaders()}",
-					"Signature=${signature(secretAccessKey, service, region, sessionToken)}"
+					"Signature=${signature(payloadHash)}"
 				)
 			)
 		).connect()
 	}
 
-	private void enrichHeaders() {
-		Map hs = origin.parameters.headers
-		this.origin.appendContentTypeCharset(hs)
-		addHeaderIfMissing(hs, 'Host', origin.url.host)
-		addHeaderIfMissing(hs, 'X-Amz-Date', iso8601Timestamp)
-		if ( service == AWS_S3_SERVICE )
-			addHeaderIfMissing (
-				hs,
-				'X-Amz-Content-Sha256',
-				hex(hash(origin.body, origin.charset))
-			)
-		if ( sessionToken )
-			addHeaderIfMissing (
-				hs,
-				'X-Amz-Security-Token',
-				sessionToken
-			)
+	private void enrichHeaders(String payloadHash) {
+		Map headers = new TreeMap(String.CASE_INSENSITIVE_ORDER)
+		headers.putAll(origin.parameters.headers ?: [:])
+		origin.appendContentTypeCharset(headers)
+		URL url = origin.url
+		String host = url.port < 0 || url.port == url.defaultPort ? url.host : "${url.host}:${url.port}"
+		headers.putIfAbsent('Host', host)
+		headers.putIfAbsent('X-Amz-Date', iso8601Timestamp)
+		if (service == AWS_S3_SERVICE)
+			headers['X-Amz-Content-Sha256'] = payloadHash
+		if (sessionToken)
+			headers.putIfAbsent('X-Amz-Security-Token', sessionToken)
+		origin.withParameter('headers', headers)
 	}
 
-	private void addHeaderIfMissing(Map hs, String h, String v) {
-		if ( !hs.containsKey(h) )
-			hs << [ (h): v ]
-	}
-
-	private String signature (
-		String secretAccessKey,
-		String service,
-		String region,
-		String sessionToken
-	) {
+	private String signature(String payloadHash) {
 		String seed = "AWS4${secretAccessKey}"
 		byte[] dateKey = hmac(seed, iso8601Date)
 		byte[] dateRegionKey = hmac(dateKey, region)
 		byte[] dateRegionServiceKey = hmac(dateRegionKey, service)
 		byte[] signingKey = hmac(dateRegionServiceKey, AWS4_REQUEST)
-		String stringToSign = stringToSign(service, region, sessionToken)
-		String signature = hmac(signingKey, stringToSign).encodeHex()
-		return signature
+		return hmac(signingKey, stringToSign(payloadHash)).encodeHex()
 	}
 
 	private byte[] hmac (
@@ -189,68 +173,31 @@ class AwsSignV4 extends FunctionalRequest {
 		mac.doFinal(data)
 	}
 
-	private String stringToSign (
-		String service,
-		String region,
-		String sessionToken
-	) {
+	private String stringToSign(String payloadHash) {
 		String.join('\n',
 			HMAC_ALGORITHM,
 			iso8601Timestamp,
-			scope(service, region),
-			hash(canonicalRequest(sessionToken))
-		)
-	}
-
-	private String scope (
-		String service,
-		String region
-	) {
-		String.join('/',
-			iso8601Date,
-			region,
-			service,
-			AWS4_REQUEST
+			String.join('/', iso8601Date, region, service, AWS4_REQUEST),
+			canonicalRequest(payloadHash).getBytes(UTF_8).digest(DIGEST_ALGORITHM)
 		)
 	}
 
 	private static String iso8601Timestamp() {
 		DateTimeFormatter
-			.ofPattern("YYYYMMdd'T'HHmmss'Z'")
-			.withZone(ZoneId.of('UTC'))
+			.ofPattern("uuuuMMdd'T'HHmmss'Z'", Locale.ROOT)
+			.withZone(ZoneOffset.UTC)
 			.format(Instant.now())
 	}
 
-	private static String iso8601Date() {
-		DateTimeFormatter
-			.BASIC_ISO_DATE
-			.format(LocalDate.now())
-	}
-
-	private String canonicalRequest(String sessionToken) {
+	private String canonicalRequest(String payloadHash) {
 		String.join('\n',
 			origin.method,
-			awsUrlEncode(origin.url.path, true),
+			awsUrlEncode(origin.url.path ?: '/', true),
 			encodedSortedQueryString(),
 			sortedCanonicalHeaders(),
 			signedHeaders(),
-			hash(origin.body)
+			payloadHash
 		)
-	}
-
-	private hash(String input) {
-		input.digest(DIGEST_ALGORITHM)
-	}
-
-	private String hex (
-		String input,
-		String charset = Constants.defaultCharset
-	) {
-		hex(input.getBytes(charset))
-	}
-
-	private String hex(byte[] input) {
-		input.encodeHex()
 	}
 
 	private String encodedSortedQueryString() {
@@ -301,14 +248,14 @@ class AwsSignV4 extends FunctionalRequest {
 
 	private Map lowerCaseHeaders() {
 		origin.parameters.headers.collectEntries { k, v ->
-			[ (k.toLowerCase()): v ]
+			[ (k.toLowerCase(Locale.ROOT)): v ]
 		}
 	}
 
 	private String awsUrlEncode (
 		String value,
 		Boolean path = false,
-		String encoding = Constants.defaultCharset
+		String encoding = UTF_8.name()
 	) {
 		if (!value) return ""
 
