@@ -1,6 +1,7 @@
 package it.grational.proxy
 
 import spock.lang.*
+import spock.util.environment.RestoreSystemProperties
 import it.grational.test.Environment
 
 /**
@@ -133,26 +134,67 @@ class EnvProxyUSpec extends Specification {
 			EnvVar.HTTP  | 'http_proxy'  | 'http://user_http:@p@ss@http@@proxy-http.pgol.net:5151'    || Proxy.Type.HTTP  | 'proxy-http.pgol.net'  | 5151         | false              | true             | 'user_http'     | '@p@ss@http@'     | proxyString
 	}
 
-	def "Should enable proxy authentication when credentials are binded to the proxy string"() {
-		setup:
-			new Environment (
-				http_proxy: 'http://username:password@proxy.host.it:8080'
-			).insert()
-		and:
-			URL destination = 'http://www.polito.it'.toURL()
-
-		when:
-			def envProxy = new EnvProxy (
-				EnvVar.byURL(destination).value()
-			)
-		then:
-			System.getProperty('jdk.http.auth.tunneling.disabledSchemes') != ''
+	@RestoreSystemProperties
+	def 'proxy credentials are only returned for the configured proxy challenge'() {
+		given:
+			def env = new Environment(http_proxy: 'http://username:password@127.0.0.1:8080')
+			env.insert()
+			def envProxy = new EnvProxy(EnvVar.byURL('http://localhost'.toURL()).value())
+			System.clearProperty('jdk.http.auth.tunneling.disabledSchemes')
 
 		when:
 			def proxy = envProxy.proxy()
+
 		then:
-			proxy == new Proxy(Proxy.Type.HTTP,new InetSocketAddress('proxy.host.it',8080))
-		and:
+			proxy == new Proxy(Proxy.Type.HTTP, new InetSocketAddress('127.0.0.1', 8080))
 			System.getProperty('jdk.http.auth.tunneling.disabledSchemes') == ''
+			credentials('127.0.0.1', 8080, Authenticator.RequestorType.PROXY)?.userName == 'username'
+			credentials('127.0.0.1', 8080, Authenticator.RequestorType.SERVER) == null
+			credentials('127.0.0.1', 8081, Authenticator.RequestorType.PROXY) == null
+			credentials('other.invalid', 8080, Authenticator.RequestorType.PROXY) == null
+
+		cleanup:
+			Authenticator.setDefault(null)
+			env.clean()
+	}
+
+	@RestoreSystemProperties
+	def 'proxy authentication respects an explicit tunnel policy'() {
+		given:
+			System.setProperty('jdk.http.auth.tunneling.disabledSchemes', 'Basic')
+
+		when:
+			new EnvProxy('http://username:password@127.0.0.1:8080').proxy()
+
+		then:
+			System.getProperty('jdk.http.auth.tunneling.disabledSchemes') == 'Basic'
+
+		cleanup:
+			Authenticator.setDefault(null)
+	}
+
+	@RestoreSystemProperties
+	def 'SOCKS5 credentials are separate from HTTP proxy credentials'() {
+		given:
+			System.clearProperty('jdk.http.auth.tunneling.disabledSchemes')
+
+		when:
+			new EnvProxy('socks5://username:password@127.0.0.1:1080').proxy()
+
+		then:
+			Authenticator.requestPasswordAuthentication(
+				'127.0.0.1', InetAddress.loopbackAddress, 1080, 'SOCKS5', 'SOCKS authentication', null
+			)?.userName == 'username'
+			credentials('127.0.0.1', 1080, Authenticator.RequestorType.PROXY) == null
+			System.getProperty('jdk.http.auth.tunneling.disabledSchemes') == null
+
+		cleanup:
+			Authenticator.setDefault(null)
+	}
+
+	private static PasswordAuthentication credentials(String host, int port, Authenticator.RequestorType type) {
+		Authenticator.requestPasswordAuthentication(
+			host, InetAddress.loopbackAddress, port, 'http', 'test', 'basic', null, type
+		)
 	}
 }

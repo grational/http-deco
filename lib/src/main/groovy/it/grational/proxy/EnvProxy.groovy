@@ -47,7 +47,7 @@ class EnvProxy implements StructuredProxy {
 				)
 			)
 			if ( this.auth() )
-				ProxyAuthentication.enable(this.username, this.password)
+				ProxyAuthentication.enable(this.username, this.password, proxy)
 		}
 		return proxy
 	}

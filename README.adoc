@@ -245,6 +245,30 @@ have changed remote state, the fourth constructor argument `false` keeps the
 previous connection-only policy, for example
 `new Retry(request, 3, delay, false)`.
 
+== Authenticating through a proxy
+
+Use `HttpAuthProxy` or credentials in `http_proxy` or `https_proxy` for the
+proxy. Use `withBasicAuth` for the destination. After a `407` response with
+`Proxy-Authenticate`, Java sends `Proxy-Authorization` to the proxy. For HTTPS
+(Hypertext Transfer Protocol Secure), this happens on `CONNECT` before the
+encrypted tunnel opens. Basic credentials on this hop require a trusted
+connection to the proxy.
+
+Configure the proxy before the first HTTP connection in the process. Java
+caches the tunnel policy at initialization. The library enables Basic for
+tunnels only when the system property
+`jdk.http.auth.tunneling.disabledSchemes` is unset. An explicit setting that
+disables Basic or an already cached restriction can still result in `407`.
+
+The default Java authenticator is process-wide. The last authenticated proxy
+configured replaces the previous authenticator. It only supplies credentials
+for a proxy challenge matching the configured host and port.
+
+Run `./gradlew :lib:test --tests '*AuthenticatedProxyISpec'` to exercise both
+paths locally. Each client runs in a fresh Java process. Jetty acts as the
+proxy and WireMock as the destination. The HTTPS test uses `keytool` to create
+a temporary certificate trusted only by the test client.
+
 == Building and releasing
 
 All variants share one source tree. `gradle/variants.gradle` defines the

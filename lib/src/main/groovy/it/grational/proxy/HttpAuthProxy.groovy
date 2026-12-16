@@ -7,7 +7,7 @@ class HttpAuthProxy extends HttpProxy {
 			host: params.host,
 			port: params.port
 		)
-		ProxyAuthentication.enable(params.username,params.password)
+		ProxyAuthentication.enable(params.username, params.password, this)
 	}
 
 }
