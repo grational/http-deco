@@ -155,10 +155,13 @@ abstract class StandardRequest implements HttpRequest {
 	private URLConnection openConnection() {
 		Proxy route = proxyFromEnvironment()
 		URLConnection connection = url.openConnection(route)
-		if (route instanceof ProxyAuthentication) {
-			if (!connection.respondsTo('setAuthenticator', Authenticator))
-				throw new UnsupportedOperationException('Authenticated HTTP proxies require Java 9 or later')
-			connection.setAuthenticator(route.authenticator())
+		if (route instanceof ProxyAuthentication && connection instanceof HttpURLConnection) {
+			if (connection.respondsTo('setAuthenticator', Authenticator)) {
+				connection.setAuthenticator(route.authenticator())
+			} else {
+				// Java 8 only supports a process-wide authenticator.
+				Authenticator.setDefault(route.authenticator())
+			}
 		}
 		return connection
 	}

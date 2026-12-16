@@ -253,12 +253,18 @@ Java 8, including over HTTPS (Hypertext Transfer Protocol Secure), with no
 change to the application's startup options. Direct requests and proxies
 without credentials keep their existing Java requirements.
 
-Starting with 6.0.0, authenticated HTTP proxies require **Java 9 or later at
-runtime**. This applies to both `HttpAuthProxy` and credentials in
-`http_proxy` or `https_proxy`. A Groovy 3 or 4 application running on Java 8
-can keep the same artifact and run it on a newer Java version. On Java 8,
-`connect()` throws `UnsupportedOperationException` before sending the request
-if the selected HTTP proxy supplies credentials.
+Authenticated HTTP proxies work on Java 8 and later. The same rules apply
+to an explicit `HttpAuthProxy` and to credentials in `http_proxy` or
+`https_proxy`. The Java runtime running the application determines the
+behavior, even when you use the same Groovy artifact.
+
+[IMPORTANT]
+====
+On Java 8 use **one stable proxy and one set of credentials per process**.
+If requests need different proxy identities, use Java 9 or later or run
+each identity in a separate process. Sending requests one at a time does
+not isolate their credentials.
+====
 
 ```groovy
 import it.grational.http.request.Get
@@ -274,9 +280,30 @@ def response = new Get(
 ).withBasicAuth(System.getenv('SERVICE_USER'), System.getenv('SERVICE_PASSWORD')).connect()
 ```
 
-The request attaches the proxy's authenticator to its own connection.
-Separate proxies can use different credentials concurrently, even at the
-same host and port. The application's default authenticator stays unchanged.
+=== How the runtime handles credentials
+
+* **Java 9 and later.** `connect()` supplies the authenticator to that
+connection through `HttpURLConnection.setAuthenticator`. Two requests can
+use different credentials for the same proxy at the same time. The
+application's default authenticator stays unchanged.
+* **Java 8.** `connect()` installs the authenticator through
+`Authenticator.setDefault`. This replaces any application authenticator
+for the whole process, including other libraries. It remains installed
+after the request, even on failure. Constructing a proxy or a request
+does not install it. Direct requests and proxies without credentials
+leave the current default in place.
+
+On Java 8 the last installation wins. Concurrent requests using different
+proxies or credentials can interfere. Java can also reuse cached proxy
+credentials without consulting the new authenticator. For example, when
+switching from Alice to Bob on the same proxy, both requests can return
+`200` while the proxy records Alice twice. A later request to that proxy
+can reuse the previous identity even if it supplies no credentials.
+
+On both runtimes the built-in authenticator only answers proxy challenges
+for the configured host and port. It never supplies proxy credentials to
+a destination server challenge. Java's cache can bypass the callback.
+
 If you called `ProxyAuthentication.enable(...)` directly, pass an
 `HttpAuthProxy` to the request instead. `ProxyAuthentication` is now the
 interface for proxies providing an `authenticator()`.
@@ -295,14 +322,23 @@ disabled scheme, the Java option is `-Djdk.http.auth.tunneling.disabledSchemes=`
 An empty value clears the entire list. If other schemes are disabled, keep
 them in the list. The library never changes this setting.
 
+=== Other proxy types
+
 Java uses the process-wide authenticator for SOCKS (Socket Secure).
 `EnvProxy` rejects SOCKS credentials explicitly because it cannot isolate
 them per connection. SOCKS proxies without embedded credentials still work.
 
-Run `./gradlew :lib:test --tests '*AuthenticatedProxyISpec'` for local tests
-with Jetty and WireMock. The tunnel tests use a temporary certificate and
-separate Java processes for the different startup policies. The concurrency
-test sends two users through the same proxy in one process.
+=== Running the proxy tests
+
+Run `./gradlew :lib:test --tests '*AuthenticatedProxyISpec'` with Java 17
+or newer to launch Gradle. Add `-Pvariant=g3` or `-Pvariant=g4` to run the
+tests on Java 8. The default variant runs them on Java 17.
+
+The tests use local Jetty and WireMock servers and a temporary certificate.
+Each scenario runs its client in a fresh Java process to isolate the
+default authenticator and tunnel policy. Two requests in the same process
+must overlap at the proxy. The tests use shared credentials on all
+runtimes and also exercise different credentials on Java 9 and later.
 
 == Building and releasing
 
