@@ -7,6 +7,7 @@ import it.grational.http.response.HttpResponse
 import it.grational.http.header.Authorization
 import it.grational.url.UserInfo
 import it.grational.proxy.NoProxy
+import it.grational.proxy.ProxyAuthentication
 import it.grational.proxy.EnvVar
 import it.grational.proxy.EnvProxy
 import it.grational.http.shared.Constants
@@ -50,7 +51,7 @@ abstract class StandardRequest implements HttpRequest {
 		if ( this.parameters.insecure )
 			insecure()
 
-		this.url.openConnection(proxyFromEnvironment()).with {
+		openConnection().with {
 			requestMethod = this.method
 
 			if (this.parameters.connectTimeout)
@@ -149,6 +150,17 @@ abstract class StandardRequest implements HttpRequest {
 			cm.cookiePolicy = CookiePolicy.ACCEPT_ALL
 			CookieHandler.default = cm
 		}
+	}
+
+	private URLConnection openConnection() {
+		Proxy route = proxyFromEnvironment()
+		URLConnection connection = url.openConnection(route)
+		if (route instanceof ProxyAuthentication) {
+			if (!connection.respondsTo('setAuthenticator', Authenticator))
+				throw new UnsupportedOperationException('Authenticated HTTP proxies require Java 9 or later')
+			connection.setAuthenticator(route.authenticator())
+		}
+		return connection
 	}
 
 	private Proxy proxyFromEnvironment() {

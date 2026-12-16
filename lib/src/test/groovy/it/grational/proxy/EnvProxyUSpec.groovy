@@ -135,65 +135,62 @@ class EnvProxyUSpec extends Specification {
 	}
 
 	@RestoreSystemProperties
-	def 'proxy credentials are only returned for the configured proxy challenge'() {
+	def 'proxy credentials belong only to the configured endpoint'() {
 		given:
 			def env = new Environment(http_proxy: 'http://username:password@127.0.0.1:8080')
 			env.insert()
-			def envProxy = new EnvProxy(EnvVar.byURL('http://localhost'.toURL()).value())
 			System.clearProperty('jdk.http.auth.tunneling.disabledSchemes')
 
 		when:
-			def proxy = envProxy.proxy()
+			def proxy = new EnvProxy(EnvVar.byURL('http://localhost'.toURL()).value()).proxy()
 
 		then:
 			proxy == new Proxy(Proxy.Type.HTTP, new InetSocketAddress('127.0.0.1', 8080))
-			System.getProperty('jdk.http.auth.tunneling.disabledSchemes') == ''
-			credentials('127.0.0.1', 8080, Authenticator.RequestorType.PROXY)?.userName == 'username'
-			credentials('127.0.0.1', 8080, Authenticator.RequestorType.SERVER) == null
-			credentials('127.0.0.1', 8081, Authenticator.RequestorType.PROXY) == null
-			credentials('other.invalid', 8080, Authenticator.RequestorType.PROXY) == null
+			proxy instanceof ProxyAuthentication
+			System.getProperty('jdk.http.auth.tunneling.disabledSchemes') == null
+			def auth = proxy.authenticator()
+			auth instanceof Authenticator
+			if (System.getProperty('java.specification.version') != '1.8') {
+				assert credentials(auth, '127.0.0.1', 8080, Authenticator.RequestorType.PROXY)?.userName == 'username'
+				assert credentials(auth, '127.0.0.1', 8080, Authenticator.RequestorType.SERVER) == null
+				assert credentials(auth, '127.0.0.1', 8081, Authenticator.RequestorType.PROXY) == null
+				assert credentials(auth, 'other.invalid', 8080, Authenticator.RequestorType.PROXY) == null
+			}
 
 		cleanup:
-			Authenticator.setDefault(null)
 			env.clean()
 	}
 
-	@RestoreSystemProperties
-	def 'proxy authentication respects an explicit tunnel policy'() {
-		given:
-			System.setProperty('jdk.http.auth.tunneling.disabledSchemes', 'Basic')
-
+	def 'plain #scheme proxies need no per-connection credentials'() {
 		when:
-			new EnvProxy('http://username:password@127.0.0.1:8080').proxy()
+			def route = new EnvProxy("${scheme}://127.0.0.1:8080").proxy()
 
 		then:
-			System.getProperty('jdk.http.auth.tunneling.disabledSchemes') == 'Basic'
+			route.type() == type
+			!(route instanceof ProxyAuthentication)
 
-		cleanup:
-			Authenticator.setDefault(null)
+		where:
+			scheme   | type
+			'http'   | Proxy.Type.HTTP
+			'https'  | Proxy.Type.HTTP
+			'socks5' | Proxy.Type.SOCKS
 	}
 
-	@RestoreSystemProperties
-	def 'SOCKS5 credentials are separate from HTTP proxy credentials'() {
-		given:
-			System.clearProperty('jdk.http.auth.tunneling.disabledSchemes')
-
+	def '#scheme credentials cannot be isolated by Java'() {
 		when:
-			new EnvProxy('socks5://username:password@127.0.0.1:1080').proxy()
+			new EnvProxy("${scheme}://username:password@127.0.0.1:1080").proxy()
 
 		then:
-			Authenticator.requestPasswordAuthentication(
-				'127.0.0.1', InetAddress.loopbackAddress, 1080, 'SOCKS5', 'SOCKS authentication', null
-			)?.userName == 'username'
-			credentials('127.0.0.1', 1080, Authenticator.RequestorType.PROXY) == null
-			System.getProperty('jdk.http.auth.tunneling.disabledSchemes') == null
+			def error = thrown(UnsupportedOperationException)
+			error.message.contains('SOCKS')
+			!error.message.contains('password')
 
-		cleanup:
-			Authenticator.setDefault(null)
+		where:
+			scheme << ['socks4', 'socks5']
 	}
 
-	private static PasswordAuthentication credentials(String host, int port, Authenticator.RequestorType type) {
-		Authenticator.requestPasswordAuthentication(
+	private static PasswordAuthentication credentials(Authenticator auth, String host, int port, Authenticator.RequestorType type) {
+		auth.requestPasswordAuthenticationInstance(
 			host, InetAddress.loopbackAddress, port, 'http', 'test', 'basic', null, type
 		)
 	}

@@ -3,6 +3,7 @@ package it.grational.test;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.List;
+import java.util.function.Function;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import wiremock.javax.servlet.ServletException;
@@ -19,10 +20,14 @@ import wiremock.org.eclipse.jetty.servlet.ServletContextHandler;
 public final class AuthenticatedProxy extends ConnectHandler implements AutoCloseable {
 	private final Server server = new Server(new InetSocketAddress("127.0.0.1", 0));
 	private final int securePort;
-	private final String expected;
+	private final Function<String, String> expected;
 	public final List<String> attempts = new CopyOnWriteArrayList<>();
 
 	public AuthenticatedProxy(int port, int securePort, String expected) throws Exception {
+		this(port, securePort, path -> expected);
+	}
+
+	public AuthenticatedProxy(int port, int securePort, Function<String, String> expected) throws Exception {
 		this.securePort = securePort;
 		this.expected = expected;
 		ServletContextHandler context = new ServletContextHandler();
@@ -49,7 +54,7 @@ public final class AuthenticatedProxy extends ConnectHandler implements AutoClos
 		String method = request.getMethod();
 		if ("CONNECT".equals(method) && request.getHeader("Authorization") != null)
 			throw new ServletException("Origin credentials on CONNECT");
-		if (!expected.equals(credentials)) {
+		if (!expected.apply(request.getRequestURI()).equals(credentials)) {
 			attempts.add(method + (credentials == null ? " challenge" : " rejected"));
 			base.setHandled(true);
 			response.setHeader("Proxy-Authenticate", "Basic realm=\"test\"");

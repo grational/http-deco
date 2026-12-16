@@ -35,21 +35,13 @@ class EnvProxy implements StructuredProxy {
 
 	@Override
 	Proxy proxy() {
-		Proxy proxy
-		if ( this.direct ) {
-			proxy = Proxy.NO_PROXY
-		} else {
-			proxy = new Proxy (
-				this.type(),
-				new InetSocketAddress (
-					this.host,
-					this.port
-				)
-			)
-			if ( this.auth() )
-				ProxyAuthentication.enable(this.username, this.password, proxy)
-		}
-		return proxy
+		if (direct)
+			return Proxy.NO_PROXY
+		if (!auth())
+			return new Proxy(type(), new InetSocketAddress(host, port))
+		if (type() == Proxy.Type.SOCKS)
+			throw new UnsupportedOperationException('Java does not support per-connection SOCKS credentials')
+		return new HttpAuthProxy(host: host, port: port, username: username, password: password)
 	}
 
 	@Override

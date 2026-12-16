@@ -57,6 +57,7 @@ Starting with 6.0.0, select a release by Groovy major. The Java column gives
 the minimum runtime. Pin the full version in the application. For Groovy 3
 change the suffix from `-j8g3` to `-g3`. Older tags retain their original
 names and requirements. The Groovy 4 and 5 builds of `v5.1.0` require Java 17.
+For authenticated HTTP proxies see <<Authenticating through a proxy>>.
 
 [cols="2,1,1,1", options="header"]
 |===
@@ -247,27 +248,61 @@ previous connection-only policy, for example
 
 == Authenticating through a proxy
 
-Use `HttpAuthProxy` or credentials in `http_proxy` or `https_proxy` for the
-proxy. Use `withBasicAuth` for the destination. After a `407` response with
-`Proxy-Authenticate`, Java sends `Proxy-Authorization` to the proxy. For HTTPS
-(Hypertext Transfer Protocol Secure), this happens on `CONNECT` before the
-encrypted tunnel opens. Basic credentials on this hop require a trusted
-connection to the proxy.
+`withBasicAuth` supplies credentials to the destination. It still works on
+Java 8, including over HTTPS (Hypertext Transfer Protocol Secure), with no
+change to the application's startup options. Direct requests and proxies
+without credentials keep their existing Java requirements.
 
-Configure the proxy before the first HTTP connection in the process. Java
-caches the tunnel policy at initialization. The library enables Basic for
-tunnels only when the system property
-`jdk.http.auth.tunneling.disabledSchemes` is unset. An explicit setting that
-disables Basic or an already cached restriction can still result in `407`.
+Starting with 6.0.0, authenticated HTTP proxies require **Java 9 or later at
+runtime**. This applies to both `HttpAuthProxy` and credentials in
+`http_proxy` or `https_proxy`. A Groovy 3 or 4 application running on Java 8
+can keep the same artifact and run it on a newer Java version. On Java 8,
+`connect()` throws `UnsupportedOperationException` before sending the request
+if the selected HTTP proxy supplies credentials.
 
-The default Java authenticator is process-wide. The last authenticated proxy
-configured replaces the previous authenticator. It only supplies credentials
-for a proxy challenge matching the configured host and port.
+```groovy
+import it.grational.http.request.Get
+import it.grational.proxy.HttpAuthProxy
 
-Run `./gradlew :lib:test --tests '*AuthenticatedProxyISpec'` to exercise both
-paths locally. Each client runs in a fresh Java process. Jetty acts as the
-proxy and WireMock as the destination. The HTTPS test uses `keytool` to create
-a temporary certificate trusted only by the test client.
+def proxy = new HttpAuthProxy(
+	host: 'proxy.example.org', port: 3128,
+	username: System.getenv('PROXY_USER'), password: System.getenv('PROXY_PASSWORD')
+)
+def response = new Get(
+	url: new URI('https://example.org/private').toURL(),
+	proxy: proxy
+).withBasicAuth(System.getenv('SERVICE_USER'), System.getenv('SERVICE_PASSWORD')).connect()
+```
+
+The request attaches the proxy's authenticator to its own connection.
+Separate proxies can use different credentials concurrently, even at the
+same host and port. The application's default authenticator stays unchanged.
+If you called `ProxyAuthentication.enable(...)` directly, pass an
+`HttpAuthProxy` to the request instead. `ProxyAuthentication` is now the
+interface for proxies providing an `authenticator()`.
+
+=== Basic authentication on a tunnel
+
+When a proxy requests Basic authentication on `CONNECT`, it asks for
+`Proxy-Authorization` *before* the encrypted tunnel to the destination
+exists. Over a plain connection to the proxy, anyone able to read that
+traffic can decode the proxy password. By default Java blocks Basic at
+this step. A `407` response can indicate that restriction.
+
+Only if the proxy connection is trusted and your security policy allows
+Basic, configure the application once at startup. When Basic is the only
+disabled scheme, the Java option is `-Djdk.http.auth.tunneling.disabledSchemes=`.
+An empty value clears the entire list. If other schemes are disabled, keep
+them in the list. The library never changes this setting.
+
+Java uses the process-wide authenticator for SOCKS (Socket Secure).
+`EnvProxy` rejects SOCKS credentials explicitly because it cannot isolate
+them per connection. SOCKS proxies without embedded credentials still work.
+
+Run `./gradlew :lib:test --tests '*AuthenticatedProxyISpec'` for local tests
+with Jetty and WireMock. The tunnel tests use a temporary certificate and
+separate Java processes for the different startup policies. The concurrency
+test sends two users through the same proxy in one process.
 
 == Building and releasing
 
