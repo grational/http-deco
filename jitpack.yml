@@ -1,2 +1,4 @@
 jdk:
   - openjdk17
+install:
+  - ./gradlew --no-daemon :lib:publishToMavenLocal "-PjitpackVersion=$VERSION"

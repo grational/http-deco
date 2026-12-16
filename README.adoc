@@ -50,41 +50,24 @@ The http-decò library is available through JitPack. Groovy is an exported
 runtime dependency, so select the artifact matching the Groovy major used by
 your application.
 
-[cols="1,1,1,1,3", options="header"]
+== Migrating from 5.x to 6.0.0
+
+Starting with 6.0.0, select a release by Groovy major. The Java column gives
+the minimum runtime. Pin the full version in the application. For Groovy 3
+change the suffix from `-j8g3` to `-g3`. Older tags retain their original
+names and requirements. The Groovy 4 and 5 builds of `v5.1.0` require Java 17.
+
+[cols="2,1,1,1", options="header"]
 |===
-| Version
-| Branch
-| Java
-| Groovy
-| Use it when
+| Version | Groovy | Java | Local variant
 
-| `vX.Y.Z`
-| `master`
-| 17+
-| 6.x
-| The application uses the current Groovy line.
-
-| `vX.Y.Z-g5`
-| `groovy-5`
-| 17+
-| 5.x
-| The application depends on Groovy 5.
-
-| `vX.Y.Z-g4`
-| `groovy-4`
-| 17+
-| 4.x
-| The application depends on Groovy 4.
-
-| `vX.Y.Z-j8g3`
-| `java-8-groovy-3`
-| 8+
-| 3.x
-| The application must remain compatible with Java 8 and Groovy 3.
+| `vX.Y.Z` | 6 | 17 | `g6`
+| `vX.Y.Z-g5` | 5 | 11 | `g5`
+| `vX.Y.Z-g4` | 4 | 8 | `g4`
+| `vX.Y.Z-g3` | 3 | 8 | `g3`
 |===
 
-For the Groovy 3 release with the credential methods documented below, add the
-following dependency to your `build.gradle` file:
+For example, after the 6.0.0 release a Groovy 3 application can use the following dependency.
 
 ```groovy
 repositories {
@@ -92,16 +75,16 @@ repositories {
 }
 
 dependencies {
-	implementation 'com.github.grational:http-deco:v4.9.0-j8g3'
+	implementation 'com.github.grational:http-deco:v6.0.0-g3'
 }
 ```
 
-Or for your `pom.xml` file:
+The equivalent Maven dependency goes in `pom.xml`.
 ```xml
 <dependency>
 	<groupId>com.github.grational</groupId>
 	<artifactId>http-deco</artifactId>
-	<version>v4.9.0-j8g3</version>
+	<version>v6.0.0-g3</version>
 </dependency>
 ```
 
@@ -201,3 +184,33 @@ Use body retries for replayable operations. For an operation that may already
 have changed remote state, the fourth constructor argument `false` keeps the
 previous connection-only policy, for example
 `new Retry(request, 3, delay, false)`.
+
+== Building and releasing
+
+All variants share one source tree. `gradle/variants.gradle` defines the
+Groovy, Java and Spock versions. Run Gradle on Java 17 or newer. Gradle
+compiles with Java 17 and runs tests on each variant's minimum Java version.
+The Foojay resolver can provision missing Java installations.
+
+```bash
+./gradlew :lib:test
+./gradlew :lib:test -Pvariant=g4
+./gradlew :lib:build -Pvariant=g3
+```
+
+Local builds default to Groovy 6 and use separate `lib/build/gN` directories.
+JitPack passes the requested tag as `-PjitpackVersion`. The tag selects the
+variant and sets the exact Maven version, including the leading `v`.
+
+Run `tools/release.sh --dry-run X.Y.Z` with a numeric version to check the
+four coordinates locally. Each build publishes to a temporary Maven repository.
+A separate Java project in `tools/consumer` resolves the library, compiles
+against it and runs on the minimum Java version. Run the tests sequentially
+because some test servers use fixed ports. The certificate tests contact
+`badssl.com`.
+
+To release, first push the reviewed commit to `master`. From a clean checkout
+of that commit, run `tools/release.sh X.Y.Z`. This replaces the old Gradle
+release task. After the same checks, the script pushes all four tags in one
+atomic operation using Git's configured credentials. Older branches and tags
+are left intact. Verify each artifact on JitPack before announcing the release.

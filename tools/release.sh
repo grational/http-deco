@@ -1,110 +1,77 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly prefix=v
-readonly main_branch=master
-readonly username=grational
-
-usage() {
-	echo "Usage: ${0##*/} VERSION" >&2
-	exit 1
-}
-
 fail() {
 	echo "$1" >&2
 	exit 1
 }
 
-platform_password() {
-	local remote_platform
-	local remote_url
+dry_run=false
+if [[ ${1:-} == --dry-run || ${1:-} == -n ]]; then
+	dry_run=true
+	shift
+fi
 
-	remote_url="$(git remote get-url origin)"
-	remote_platform="${remote_url#*://}"
-	remote_platform="${remote_platform#*@}"
-	remote_platform="${remote_platform%%[/:]*}"
+version=${1:-}
+version=${version#v}
+[[ $# == 1 && $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Usage: ${0##*/} [--dry-run] VERSION"
+cd "$(dirname "$0")/.."
+commit=$(git rev-parse HEAD)
 
-	bw list items --search "$remote_platform" \
-		| jq -er 'first(.[] | .fields[]? | select(.name == "token") | .value)'
-}
-
-release() {
-	local version="$1"
-
-	HTTP_DECO_RELEASE_USERNAME="$username" \
-		HTTP_DECO_RELEASE_PASSWORD="$password" \
-		./gradlew --no-daemon :lib:release "-Prelease.version=$version"
-}
-
-restore_branch() {
-	local exit_status=$?
-
-	trap - EXIT
-	if [[ -d $(git rev-parse --git-path rebase-merge) || -d $(git rev-parse --git-path rebase-apply) ]]; then
-		git rebase --abort || true
-	fi
-	git switch "$original_branch" >/dev/null || true
-	unset password
-	exit "$exit_status"
-}
-
-(( $# == 1 )) || usage
-
-version="${1#"$prefix"}"
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage
-
-[[ -z $(git status --porcelain) ]] || fail 'The worktree must be clean before releasing'
-
-original_branch="$(git branch --show-current)"
-readonly original_branch
-[[ -n $original_branch ]] || fail 'Cannot release from a detached HEAD'
-trap restore_branch EXIT
-
-for command in bw git jq; do
-	command -v "$command" >/dev/null || fail "Required command not found: $command"
-done
-
-# branch, version suffix and whether to rebase onto master
-targets=(
-	'groovy-5:g5:true'
-	'groovy-4:g4:true'
-	'java-8-groovy-3:j8g3:false'
+# The public names and the variants a client expects to resolve.
+variants=(
+	"v$version g6"
+	"v$version-g5 g5"
+	"v$version-g4 g4"
+	"v$version-g3 g3"
 )
+refs=()
+for entry in "${variants[@]}"; do
+	refs+=("refs/tags/${entry%% *}")
+done
 
-check_target() {
-	local branch="$1" tag="${prefix}${version}$2"
-	git show-ref --verify --quiet "refs/heads/$branch" || fail "Missing local branch: $branch"
-	if git show-ref --verify --quiet "refs/tags/$tag"; then
-		fail "Tag already exists: $tag"
-	fi
+check_source() {
+	[[ $(git branch --show-current) == master ]] || fail 'Release from master'
+	[[ -z $(git status --porcelain) ]] || fail 'The worktree must be clean'
+	[[ $(git rev-parse HEAD) == "$commit" ]] || fail 'The local commit changed'
+	local remote
+	remote=$(git ls-remote --exit-code origin refs/heads/master)
+	[[ ${remote%%[[:space:]]*} == "$commit" ]] || fail 'Publish master before releasing'
 }
 
-git fetch --prune --tags origin
-check_target "$main_branch" ''
-for target in "${targets[@]}"; do
-	IFS=: read -r branch suffix _ <<< "$target"
-	check_target "$branch" "-$suffix"
-	if git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
-		git merge-base --is-ancestor "origin/$branch" "$branch" || fail "Local branch is behind or diverged: $branch"
-	fi
+if ! $dry_run; then
+	check_source
+	for ref in "${refs[@]}"; do
+		if git show-ref --verify --quiet "$ref"; then
+			fail "Tag already exists locally: $ref"
+		fi
+	done
+	existing=$(git ls-remote --refs origin "${refs[@]}")
+	[[ -z $existing ]] || fail "Tag already exists on origin: $existing"
+fi
+
+repository=$(mktemp -d)
+trap 'rm -rf -- "$repository"' EXIT
+push_specs=()
+for entry in "${variants[@]}"; do
+	read -r tag variant <<< "$entry"
+	echo "Checking $tag ($variant)"
+	./gradlew --project-cache-dir ".gradle/check-$variant" :lib:publishToMavenLocal \
+		"-PjitpackVersion=$tag" "-Dmaven.repo.local=$repository"
+	./gradlew -p tools/consumer run "-PreleaseTag=$tag" "-PstagingRepository=$repository" \
+		"-PexpectedVariant=$variant"
+	push_specs+=("$commit:refs/tags/$tag")
 done
-[[ $(git rev-parse "$main_branch") == $(git rev-parse "origin/$main_branch") ]] || fail "Publish $main_branch before releasing"
 
-password="$(platform_password)"
-[[ -n $password ]] || fail 'Bitwarden returned an empty platform token'
+if $dry_run; then
+	printf 'Verified locally, no tags created: %s\n' "${refs[*]}"
+	exit 0
+fi
 
-git switch "$main_branch"
-release "$version"
-
-for target in "${targets[@]}"; do
-	IFS=: read -r branch suffix rebase <<< "$target"
-	git switch "$branch"
-	if [[ $rebase == true ]]; then
-		old_tip=$(git rev-parse --verify "refs/remotes/origin/$branch" 2>/dev/null || true)
-		git rebase "$main_branch"
-		git push --force-with-lease="refs/heads/$branch:$old_tip" -u origin "$branch"
-	else
-		git push origin "$branch"
-	fi
-	release "$version-$suffix"
+check_source
+git push --atomic origin "${push_specs[@]}"
+fetch_specs=()
+for ref in "${refs[@]}"; do
+	fetch_specs+=("$ref:$ref")
 done
+git fetch --atomic --no-tags origin "${fetch_specs[@]}"
