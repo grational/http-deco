@@ -492,8 +492,16 @@ Run `tools/release.sh --dry-run X.Y.Z` with a numeric version to check the
 four coordinates locally. Each build publishes to a temporary Maven repository.
 A separate Java project in `tools/consumer` resolves the library, compiles
 against it and runs on the minimum Java version. Run the tests sequentially
-because some test servers use fixed ports. The certificate tests contact
-`badssl.com`.
+because some test servers use fixed ports.
+
+`GetISpec` runs the certificate checks on the loopback interface. The
+test runtime's `keytool` creates an issuer, short-lived server certificates
+and a signed revocation list in a temporary directory. Tests cover a valid
+certificate, expiry, a wrong host, self-signing, an untrusted issuer,
+revocation and a mismatched public key. Each case exercises a real encrypted
+connection with and without verification. The revocation and key checks
+are test policies. The library leaves the application's policy in place.
+No external certificate service is required.
 
 To release, first push the reviewed commit to `master`. From a clean checkout
 of that commit, run `tools/release.sh X.Y.Z`. This replaces the old Gradle
