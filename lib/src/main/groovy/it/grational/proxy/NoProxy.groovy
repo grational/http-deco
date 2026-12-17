@@ -1,35 +1,32 @@
 package it.grational.proxy
 
 class NoProxy implements ExclusionList {
-	private final List<SocketAddress> list
+	private final List<InetSocketAddress> list
 
 	NoProxy() {
 		this.list = parseEnv()
 	}
 
-	private List<SocketAddress> parseEnv() {
+	private List<InetSocketAddress> parseEnv() {
 		System.getenv().get('no_proxy')
 		?.tokenize(',')
 		?.collect { elem ->
 			def splitted = elem.trim().replaceFirst(/^\./,'').tokenize(':')
 			String host = splitted.first()
 			Integer port = ( splitted.size() == 1 ) ? Default.ANY.port : (splitted.last() as Integer)
-			return new InetSocketAddress(host, port)
+			return InetSocketAddress.createUnresolved(host, port)
 		} ?: []
 	}
 
 	@Override
 	Boolean exclude(URL url) {
-		String host = url.host
+		String host = url.host.toLowerCase(Locale.ROOT)
 		Integer port = (url.port != -1) ? url.port : defaultPortBy(url.protocol)
-		return (
-			this.list.find { addr ->
-				if ( addr.port != Default.ANY.port )
-					host.endsWith(addr.hostName) && ( port == addr.port )
-				else
-					host.endsWith(addr.hostName)
-			} != null
-		)
+		return list.any { addr ->
+			String suffix = addr.hostString.toLowerCase(Locale.ROOT)
+			(addr.port == Default.ANY.port || addr.port == port) &&
+				(host == suffix || host.endsWith('.' + suffix))
+		}
 	}
 
 	private Integer defaultPortBy(String protocol) {

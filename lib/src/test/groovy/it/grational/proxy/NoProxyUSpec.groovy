@@ -6,7 +6,7 @@ import it.grational.test.Environment
 class NoProxyUSpec extends Specification {
 
 	@Shared environment = new Environment (
-		no_proxy: '10.0.0.2, 10.0.0.3:21,  .pgol.net , pgol.com:443 '
+		no_proxy: '127.0.0.1, 10.0.0.2, 10.0.0.3:21,  .pgol.net , pgol.com:443 '
 	)
 
 	def "Should be capable of saying if a certain URL needs to pass through proxy or not"() {
@@ -18,6 +18,10 @@ class NoProxyUSpec extends Specification {
 
 		where:
 			url                                          || expectedValue
+			'http://127.0.0.1'                           || true
+			'http://110.0.0.2'                           || false
+			'https://notpgol.net'                        || false
+			'https://PGOL.NET'                           || true
 			// 10.0.0.2 - all ports excluded (also the implicit 21, 80, 443)
 			'ftp://10.0.0.2'                             || true
 			'http://10.0.0.2'                            || true
