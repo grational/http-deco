@@ -151,7 +151,7 @@ interface HttpResponse {
 
 		@Override
 		String toString() {
-			"${this.class.simpleName} (code:${code}, stream:${stream.text}, error:${error}, exception:${exception})"
+			"CustomResponse(code: ${code}, error: ${error})"
 		}
 
 	}

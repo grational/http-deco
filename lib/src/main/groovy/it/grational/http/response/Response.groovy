@@ -110,11 +110,6 @@ class Response extends HttpResponse.StandardResponse {
 
 	@Override
 	String toString() {
-		String r
-		r  = "code: ${this.code}"
-		r += "\nconnection: ${this.connection}"
-		r += "\nerror: ${this.error}"
-		r += "\nexception: ${this.exception}"
-		return r
+		return "Response(code: ${code}, error: ${error()})"
 	}
 }

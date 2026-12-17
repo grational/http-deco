@@ -23,6 +23,19 @@ class RequestIsolationUSpec extends Specification {
 		server.stop()
 	}
 
+	def 'diagnostics do not include credentials, cookies, headers, query strings or payloads'() {
+		given:
+			def url = new URL("http://127.0.0.1:${server.port()}/one?key=private-query")
+			def request = new Post(url: url, proxy: Proxy.NO_PROXY, body: 'private-body',
+				headers: ['Authorization': 'private-token', 'X-Api-Key': 'private-key'],
+				cookies: [id: 'private-cookie']).withBasicAuth('user', 'private-password')
+			def response = request.connect()
+
+		expect:
+			!request.toString().contains('private-')
+			!response.toString().contains('private-')
+	}
+
 	def 'one insecure connection cannot disable verification on the next one'() {
 		given:
 			def factory = HttpsURLConnection.defaultSSLSocketFactory

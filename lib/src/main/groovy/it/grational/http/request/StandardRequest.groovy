@@ -291,17 +291,12 @@ abstract class StandardRequest implements HttpRequest, Cloneable {
 
 	@Override
 	String toString() {
-		String r
-		r  = "method: ${this.method}"
-		r += "\nurl: ${this.url}"
-		if (this.body)
-			r += "\nbody: ${this.body}"
+		String result = "method: ${method}\nhost: ${url.host}"
+		if (body != null)
+			result += "\nbody: ${body.length()} characters"
 		if (binaryBody != null)
-			r += "\nbody: ${binaryBody.length} bytes"
-		if (this.parameters)
-			r += "\nparameters: ${this.parameters}"
-		r += "\nproxy: ${this.proxy}"
-		return r
+			result += "\nbody: ${binaryBody.length} bytes"
+		return result
 	}
 
 }
