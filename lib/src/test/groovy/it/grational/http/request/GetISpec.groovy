@@ -6,11 +6,17 @@ import static java.net.HttpURLConnection.*
 
 class GetISpec extends Specification {
 
+	// The external host can time out. Never retry a failed certificate assertion.
+	@spock.lang.Retry(count = 2, condition = {
+		failure instanceof SocketTimeoutException || failure.cause instanceof SocketTimeoutException
+	})
 	@Unroll
-	def "Should be possibile to ignore #check certificate SSL issues for testing purposes"() {
+	def "Should allow #check certificates in insecure test mode"() {
 		when:
 			HttpResponse response = new Get (
-				"https://${check}.badssl.com".toURL()
+				url: "https://${check}.badssl.com".toURL(),
+				connectTimeout: 10000,
+				readTimeout: 10000
 			)
 			.withParameter('insecure', true)
 			.connect()
