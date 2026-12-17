@@ -339,6 +339,20 @@ own retry budget. With `new Retry(new Redirections(post))` the policy
 applies to the whole operation, including the initial POST. A failure
 connecting to the second destination cannot mark the first POST as unsent.
 
+== Isolating cookies and certificate checks
+
+`response.cookie(name)` reads the cookies set by this response. It returns
+`null` if that name is absent. The library no longer installs a process-wide
+cookie manager. To send a cookie on one request use `withCookie`. To share
+cookies across calls or redirects, the application may install its own
+`java.net.CookieManager` once at startup. Java then applies that manager
+to all connections in the process. The library leaves it in place.
+
+`withParameter('insecure', true)` skips certificate and hostname checks on
+this request's encrypted connections, including redirects. Use this only
+for isolated tests with trusted destinations. Java's default trust settings
+and hostname checks remain in effect for other requests.
+
 == Authenticating through a proxy
 
 `withBasicAuth` supplies credentials to the destination. It still works on

@@ -59,15 +59,13 @@ abstract class StandardRequest implements HttpRequest, Cloneable {
 
 	@Override
 	HttpResponse connect() {
-		enableCookieManagementIfNeeded()
-		if (parameters.insecure)
-			insecure()
-
 		byte[] content = bodyBytes()
 		if (content == null && method in ['POST', 'PUT'])
 			content = new byte[0]
 
 		HttpURLConnection connection = openConnection(content != null)
+		if (parameters.insecure && connection instanceof HttpsURLConnection)
+			insecure(connection)
 		connection.requestMethod = method
 		if (parameters.connectTimeout)
 			connection.connectTimeout = parameters.connectTimeout
@@ -147,14 +145,6 @@ abstract class StandardRequest implements HttpRequest, Cloneable {
 			headers[key] += "; charset=${charset.name().toLowerCase(Locale.ROOT)}"
 	}
 
-	private void enableCookieManagementIfNeeded() {
-		if ( !CookieHandler.default ) {
-			CookieManager cm = new CookieManager()
-			cm.cookiePolicy = CookiePolicy.ACCEPT_ALL
-			CookieHandler.default = cm
-		}
-	}
-
 	private HttpURLConnection openConnection(boolean streaming) {
 		Proxy route = proxyFromEnvironment()
 		HttpURLConnection connection = url.openConnection(route)
@@ -193,21 +183,7 @@ abstract class StandardRequest implements HttpRequest, Cloneable {
 		return result
 	}
 
-	private void insecure() {
-		disableServerNameCheck()
-		disableCertificateCheck()
-		disableHostnameCheck()
-	}
-
-	private void disableServerNameCheck() {
-		// docs: https://docs.oracle.com/javase/7/docs/technotes/guides/security/jsse/JSSERefGuide.html
-		System.setProperty (
-			'jsse.enableSNIExtension',
-			'false'
-		)
-	}
-
-	private void disableCertificateCheck() {
+	private static void insecure(HttpsURLConnection connection) {
 		TrustManager[] trustAll = new TrustManager[] {
 			new X509TrustManager() {
 				X509Certificate[] getAcceptedIssuers() { return null }
@@ -216,27 +192,14 @@ abstract class StandardRequest implements HttpRequest, Cloneable {
 			}
 		}
 
-		SSLContext context = SSLContext.getInstance("SSL")
+		SSLContext context = SSLContext.getInstance('TLS')
 		context.init (
 			null,
 			trustAll,
 			new SecureRandom()
 		)
-		HttpsURLConnection.setDefaultSSLSocketFactory (
-			context.getSocketFactory()
-		)
-	}
-
-	private void disableHostnameCheck() {
-		HostnameVerifier alwaysValid = new HostnameVerifier() {
-			public boolean verify(String hostname, SSLSession session) {
-				return true
-			}
-		}
-
-		HttpsURLConnection.setDefaultHostnameVerifier (
-			alwaysValid
-		)
+		connection.setSSLSocketFactory(context.socketFactory)
+		connection.setHostnameVerifier({ String hostname, SSLSession session -> true } as HostnameVerifier)
 	}
 
 	protected Map addBasicAuth(String userInfo) {
