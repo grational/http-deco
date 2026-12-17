@@ -706,7 +706,7 @@ class GetUSpec extends Specification {
 			HttpRequest authenticated = request.withEncodedBasicAuth('user%40host', 'pa%20ss')
 
 		then:
-			authenticated.is(origin)
+			authenticated.is(request)
 			origin.url.userInfo == 'user%40host:pa+ss'
 	}
 

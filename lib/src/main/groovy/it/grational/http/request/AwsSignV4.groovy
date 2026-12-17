@@ -102,7 +102,7 @@ class AwsSignV4 extends FunctionalRequest {
 		byte[] payload = origin.bodyBytes()
 		String payloadHash = (payload != null ? payload : new byte[0]).digest(DIGEST_ALGORITHM)
 		enrichHeaders(payloadHash)
-		this.withHeader (
+		origin.withHeader (
 			'Authorization',
 			String.join(' ',
 				HMAC_ALGORITHM,

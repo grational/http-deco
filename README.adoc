@@ -305,8 +305,10 @@ whether a specific error response permits another attempt, and whether
 to enable `RetryResponse`. The latter also consults the exception rule
 before opening a new request. When passed to `Redirections`, the policy
 receives method-preserving redirects through the same response rule.
-Configure headers, credentials and other request parameters before
-wrapping the request in decorators.
+The fluent configuration methods keep the outer decorator. Calling
+`withHeader` or `withBasicAuth` on a decorated request keeps its policy,
+signer and redirect limit. The text cache skips redirects because its
+storage format cannot retain the next address.
 
 == Following redirects
 

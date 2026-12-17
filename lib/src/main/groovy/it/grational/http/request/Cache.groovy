@@ -47,17 +47,20 @@ class Cache extends FunctionalRequest {
 
 			response = this.origin.connect()
 
-			Boolean responseError = response.error()
-			if ( !response.error() || cacheErrors ) {
-				String joinedResponse = this.joinedResponse(response)
-				this.cacheContainer.write (
-					joinedResponse
-				)
-				response = this.cachedResponse()
-			}
+			// A later cache write or callback can fail before sending its own request.
+			// That failure says nothing about the request we just completed.
+			try {
+				// The cache format has no headers, so it cannot represent Location.
+				if (!(response.code() in 300..<400) && (!response.error() || cacheErrors)) {
+					cacheContainer.write(joinedResponse(response))
+					response = cachedResponse()
+				}
 
-			if ( ! this.missOpBefore )
-				this.missOperation()
+				if (!missOpBefore)
+					missOperation()
+			} catch (BeforeSendException failure) {
+				throw failure.cause
+			}
 		}
 
 		return response

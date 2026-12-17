@@ -1,0 +1,92 @@
+package it.grational.http.request
+
+import com.github.tomakehurst.wiremock.WireMockServer
+import it.grational.cache.CacheContainer
+import spock.lang.Specification
+
+import java.time.Duration
+
+import static com.github.tomakehurst.wiremock.client.WireMock.*
+import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options
+import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED
+
+class DecoratorCompositionUSpec extends Specification {
+	private final WireMockServer server = new WireMockServer(options().bindAddress('127.0.0.1').dynamicPort())
+	private URL target
+
+	def setup() {
+		server.start()
+		target = new URI(server.baseUrl() + '/order').toURL()
+	}
+
+	def cleanup() {
+		server.stop()
+	}
+
+	def 'fluent configuration preserves the policy, signer and redirect limit'() {
+		given:
+			server.stubFor(post(urlEqualTo('/order')).inScenario('signed')
+				.whenScenarioStateIs(STARTED).willReturn(aResponse().withStatus(503)).willSetStateTo('ready'))
+			server.stubFor(post(urlEqualTo('/order')).inScenario('signed').whenScenarioStateIs('ready')
+				.willReturn(aResponse().withStatus(303).withHeader('Location', '/elsewhere')))
+			def upload = new Post(url: target, body: 'data', proxy: Proxy.NO_PROXY)
+			def signed = new AwsSignV4(upload, 's3', 'eu-west-1', 'test-key', 'test-secret')
+			def request = new Redirections(new Retry(signed, new FullRetry(), 2, { n, max -> }), 0)
+
+		when:
+			def reply = request.withCookie('test', 'value').withParameter('readTimeout', 2000)
+				.withHeader('Idempotency-Key', 'order-42').connect()
+
+		then:
+			reply.code() == 303
+			server.verify(2, postRequestedFor(urlEqualTo('/order'))
+				.withHeader('Idempotency-Key', equalTo('order-42'))
+				.withHeader('Authorization', containing('AWS4-HMAC-SHA256')))
+			server.verify(0, anyRequestedFor(urlEqualTo('/elsewhere')))
+	}
+
+	def 'an unrelated connection failure after a successful POST cannot replay that POST'() {
+		given:
+			server.stubFor(post(urlEqualTo('/order')).willReturn(ok('created')))
+			def storage = Mock(CacheContainer) {
+				valid(_) >> false
+				content() >> '200\ncreated'
+			}
+			def upload = new Post(url: target, body: 'data', proxy: Proxy.NO_PROXY)
+			def cached = new Cache(upload, storage, Duration.ofMinutes(1), {
+				throw new BeforeSendException(new ConnectException('other service unavailable'))
+			})
+
+		when:
+			new Retry(cached, 2, { n, max -> }).connect()
+
+		then:
+			thrown(ConnectException)
+			server.verify(1, postRequestedFor(urlEqualTo('/order')))
+	}
+
+	def 'a cache inside Redirections cannot turn a 303 into a cached response without Location'() {
+		given:
+			server.stubFor(post(urlEqualTo('/order')).willReturn(
+				aResponse().withStatus(303).withHeader('Location', '/result')))
+			server.stubFor(get(urlEqualTo('/result')).willReturn(ok('done')))
+			String stored
+			def storage = Mock(CacheContainer) {
+				valid(_) >> { stored != null }
+				write(_) >> { String value -> stored = value }
+				content() >> { stored }
+			}
+			def upload = new Post(url: target, body: 'data', proxy: Proxy.NO_PROXY)
+			def request = new Redirections(new Cache(upload, storage, Duration.ofMinutes(1)))
+
+		when:
+			def reply = request.connect()
+
+		then:
+			reply.code() == 200
+			reply.text() == 'done'
+			server.verify(1, postRequestedFor(urlEqualTo('/order')))
+			server.verify(1, getRequestedFor(urlEqualTo('/result')))
+			stored == '200\ndone'
+	}
+}

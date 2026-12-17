@@ -24,30 +24,36 @@ abstract class FunctionalRequest implements HttpRequest, Cloneable {
 	@Override
 	public HttpRequest withHeader(String key, String value) {
 		this.origin.withHeader(key, value)
+		return this
 	}
 
 	@Override
 	public HttpRequest withCookie(String key, String value) {
 		this.origin.withCookie(key, value)
+		return this
 	}
 
 	@Override
 	public HttpRequest withParameter(String key, def value) {
 		this.origin.withParameter(key, value)
+		return this
 	}
 
 	@Override
 	public HttpRequest withBasicAuth(String username, String password) {
 		this.origin.withBasicAuth(username, password)
+		return this
 	}
 
 	@Override
 	public HttpRequest withEncodedBasicAuth(String username, String password) {
 		this.origin.withEncodedBasicAuth(username, password)
+		return this
 	}
 
 	protected HttpRequest withURL(URL url) {
 		this.origin.withURL(url)
+		return this
 	}
 
 	@Override
