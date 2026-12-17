@@ -10,7 +10,7 @@ class RetryResponseUSpec extends Specification {
 
 	def 'status and body share attempts in either access order'() {
 		given:
-			def request = Mock(HttpRequest)
+			def request = Mock(HttpRequest) { idempotent() >> true }
 			def waits = []
 			def unavailable = reply(503, 'try later')
 			def missing = reply(404, 'archived elsewhere')
@@ -32,7 +32,7 @@ class RetryResponseUSpec extends Specification {
 
 	def 'an exhausted body retry stays exhausted across accessors'() {
 		given:
-			def request = Mock(HttpRequest)
+			def request = Mock(HttpRequest) { idempotent() >> true }
 			2 * request.connect() >> { interrupted() }
 			def response = new Retry(request, 2, { n, total -> }).connect()
 
@@ -53,7 +53,7 @@ class RetryResponseUSpec extends Specification {
 
 	def 'concurrent readers agree on one body and caller-owned bytes'() {
 		given:
-			def request = Mock(HttpRequest)
+			def request = Mock(HttpRequest) { idempotent() >> true }
 			2 * request.connect() >>> [interrupted(), reply(200, 'done')]
 			def executor = Executors.newFixedThreadPool(2)
 			def response = new Retry(request, 3, { n, total -> }).connect()
@@ -103,13 +103,67 @@ class RetryResponseUSpec extends Specification {
 
 	def 'a mutation can retain connection retries without replaying a partial response'() {
 		given:
-			def request = Mock(HttpRequest)
+			def request = Mock(HttpRequest) { idempotent() >> true }
 			1 * request.connect() >> interrupted()
 			def response = new Retry(request, 3, { n, total -> }, false).connect()
 		when:
 			response.text()
 		then:
 			thrown(IOException)
+	}
+
+	def 'a real truncated POST reply exposes the status then fails reading #access without replay'() {
+		given:
+			def listener = new ServerSocket(0, 4, InetAddress.getByName('127.0.0.1'))
+			def executor = Executors.newSingleThreadExecutor()
+			def server = executor.submit({
+				listener.accept().withCloseable { socket ->
+					socket.soTimeout = 3000
+					def reader = socket.inputStream.newReader('US-ASCII')
+					assert reader.readLine().startsWith('POST ')
+					while (reader.readLine()) {}
+					assert reader.read() == 42
+					socket.outputStream.write(
+						'HTTP/1.1 201 Created\r\nContent-Length: 8\r\nConnection: close\r\n\r\nabc'.getBytes('US-ASCII'))
+				}
+				return true
+			} as Callable)
+			def request = new Post(url: new URL("http://127.0.0.1:${listener.localPort}/"),
+				body: [42] as byte[], proxy: Proxy.NO_PROXY, connectTimeout: 3000, readTimeout: 3000)
+			def response = new Retry(request, 2, { n, total -> assert false }).connect()
+
+		expect:
+			response.code() == 201
+			server.get(5, java.util.concurrent.TimeUnit.SECONDS)
+
+		when:
+			response."${access}"()
+
+		then:
+			thrown(EOFException)
+
+		cleanup:
+			listener.close()
+			executor.shutdownNow()
+
+		where:
+			access << ['text', 'bytes']
+	}
+
+	def 'a truncated error body after a retry cannot reopen a terminal response'() {
+		given:
+			def request = Mock(HttpRequest) { idempotent() >> true }
+			def bad = new HttpResponse.CustomResponse(404, new InputStream() {
+				@Override int read() { throw new EOFException('truncated 404') }
+			}, true, new IOException('missing'))
+			2 * request.connect() >>> [interrupted(), bad]
+			def response = new Retry(request, 3, { n, total -> }).connect()
+
+		when:
+			response.text(false)
+
+		then:
+			thrown(EOFException)
 	}
 
 	private static HttpResponse reply(int status, String text) {

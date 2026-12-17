@@ -27,7 +27,7 @@ image::images/logo-2x.png[width=800]
 ## **Decorators:**
 
 ```asciidoc
-* Automatic retry in case of failure
+* Retry policies based on idempotence
 * Automatic request caching with file storage or Redis
 * Multi-host redirection
 * AWS v4 authentication signing
@@ -200,13 +200,13 @@ byte[] converted = response.bytes()
 
 Set `Content-Type` to the media type expected by the server. Binary requests
 preserve that header and send a snapshot of the bytes. A zero-length array
-sends an explicit empty body. Omitting `body` leaves it absent. For text,
+and an omitted body both send zero bytes on POST and PUT. For text,
 `parameters.charset` selects the encoding and defaults to UTF-8 (Unicode
 Transformation Format, 8-bit). The binary representation stays in memory,
 so account for the snapshot when sizing large uploads.
 
-`Redirections` discards the body and its media type on 303 and keeps them on
-307 and 308. Only wrap requests in `Retry` if replay is safe.
+See <<Following redirects>> before sending a payload to an endpoint
+that can redirect an upload.
 
 == Signing requests
 
@@ -233,18 +233,109 @@ The one-argument signer reads `AWS_SERVICE`, `AWS_DEFAULT_REGION`,
 `AWS_SESSION_TOKEN` from the environment. Avoid logging request headers
 that contain credentials.
 
-== Reading a retried response
+== Choosing a retry policy
 
-`new Retry(request, 3).connect()` shares three total attempts between connecting
-and reading the body. The first accessor (including `code()`) completes the
-response. Headers and bytes belong to the same attempt. Each call to `connect()`
-starts a new budget. The existing delay callback receives the used and maximum
-attempt counts. The wrapped request supplies the connection and read timeouts.
+An idempotent operation has the same intended effect when repeated. For
+example, a second PUT can store the same document again. A second POST
+can create another order. A lost response or a gateway error can occur
+after the service has already committed the order.
 
-Use body retries for replayable operations. For an operation that may already
-have changed remote state, the fourth constructor argument `false` keeps the
-previous connection-only policy, for example
-`new Retry(request, 3, delay, false)`.
+`new Retry(request)` uses `AutomaticRetry` and allows three attempts in total,
+including the first. Each call to `connect()` starts a new budget shared by
+connection failures, server errors and incomplete reads. The delay callback
+receives the used and maximum attempt counts. The request supplies the timeouts.
+
+[cols="2,2,3",options="header"]
+|===
+|Policy |Before sending |Once the operation may have reached the server
+|`AutomaticRetry` |Transient connection failures |Retry idempotent operations only
+|`BeforeSendRetry` |Transient connection failures |Return the response or propagate the failure
+|`FullRetry` |Transient connection failures |Allow retries even for POST
+|===
+
+The built-in GET, HEAD, PUT and DELETE requests are idempotent. POST,
+`JsonPost`, `FormUrlencodedPost` and custom implementations of `HttpRequest`
+default to false. A custom request can override `idempotent()`. The built-in
+decorators delegate this decision to the wrapped request.
+
+```groovy
+import it.grational.http.request.*
+
+def create = new JsonPost(url: orders, map: order)
+def response = new Retry(create).connect()
+if (response.error())
+	return response.text(false)
+return response.text()
+```
+
+By default a POST returning 502 keeps its status, headers and error body.
+A timeout waiting for the reply propagates to the caller. A truncated
+reply with a known length fails when read. None of these events resends
+the POST. Reconcile an uncertain outcome with the service before trying
+again. Only select `FullRetry` when the service can safely process repeats,
+for example when it deduplicates a stable key across all attempts.
+
+```groovy
+def upload = new Post(url: endpoint, body: data, headers: ['Idempotency-Key': operationId])
+def reply = new Retry(upload, new FullRetry()).connect()
+def cautious = new Retry(new Put(url: endpoint, body: data), new BeforeSendRetry())
+```
+
+`BeforeSendException` wraps a failure in the explicit transport
+`connect()` call. The built-in policies retry a connection refusal,
+unreachable route, unknown host or timeout in this phase. Obtaining
+the output stream can already transmit headers. An exception there or
+later carries no proof that the operation was unsent. An unmarked
+`ConnectException` from a custom request carries no such proof either.
+
+For replayable requests the policies retry transmission or read failures
+and server errors (500–599). They exclude protocol and authentication
+challenges, certificate handshake failures and interruptions. A client
+error (400–499) is terminal. After the last eligible failure `Retry`
+throws a `RuntimeException` with the last cause.
+
+When body retries are enabled, `RetryResponse` completes a successful reply
+on the first accessor, including `code()`. The returned headers and bytes
+belong to the same attempt. The fourth argument in
+`new Retry(request, 3, delay, false)` disables only body retries. It does
+not change the policy for a server error or a lost connection.
+
+A custom `RetryPolicy` decides whether to retry a transport exception,
+whether a specific error response permits another attempt, and whether
+to enable `RetryResponse`. The latter also consults the exception rule
+before opening a new request. When passed to `Redirections`, the policy
+receives method-preserving redirects through the same response rule.
+Configure headers, credentials and other request parameters before
+wrapping the request in decorators.
+
+== Following redirects
+
+POST and PUT use fixed-length streaming, even for an empty body. This
+prevents the automatic resend of a buffered upload by Java after a lost
+response. It also disables Java's automatic redirects and challenge-based
+resends for that upload, even with `followRedirects` enabled. The library
+leaves process-wide retry settings unchanged. Java may still retry other
+methods internally. Only the server can guarantee a single business effect.
+
+Use `Redirections` to follow redirects explicitly. Each call starts
+at the original address and follows at most three redirects by default.
+
+* A 303 switches to GET and drops the content and its headers. HEAD stays HEAD.
+* A 301, 302, 307 or 308 preserves the method. `Redirections` consults
+its own policy before resending. By default it returns the redirect
+unchanged for a POST. Use `new Redirections(post, new FullRetry())` only
+when resending to the new address is safe. `FullRetry` on a separate
+`Retry` decorator grants no such permission.
+* When scheme, host or port changes, only GET and HEAD may follow.
+The library discards explicit headers and cookies on that hop. Java's
+cookie manager still applies its own rules. Signed requests stay on the
+original host, port and scheme. A redirect from HTTPS to HTTP stops
+at the redirect.
+
+`new Redirections(new Retry(post))` lets the GET following a 303 have its
+own retry budget. With `new Retry(new Redirections(post))` the policy
+applies to the whole operation, including the initial POST. A failure
+connecting to the second destination cannot mark the first POST as unsent.
 
 == Authenticating through a proxy
 
@@ -280,7 +371,29 @@ def response = new Get(
 ).withBasicAuth(System.getenv('SERVICE_USER'), System.getenv('SERVICE_PASSWORD')).connect()
 ```
 
-=== How the runtime handles credentials
+=== Uploading through a plain HTTP proxy
+
+For a plain HTTP destination, POST and PUT through `HttpAuthProxy` send
+Basic credentials to the selected proxy on the first attempt. Waiting for
+a 407 challenge would require sending the upload again. This also applies
+to credentials in `http_proxy`. A direct connection or an exclusion in
+`no_proxy` sends no generated proxy header. Exclusions match the requested
+host or a subdomain, with an optional port. Numeric addresses are matched
+as written, without a reverse lookup. The generated header belongs to the
+connection and is kept out of the request parameters and signature.
+
+Basic encoding is reversible. Use only a trusted proxy and network.
+If `jdk.http.auth.proxying.disabledSchemes` disables Basic, the library
+withholds the header. Invalid credentials or a proxy requiring a different
+scheme can return 407. The library does not replay the upload to negotiate.
+For a destination requiring Basic, configure `withBasicAuth` before sending.
+
+These plain uploads leave the default authenticator unchanged even on
+Java 8. A following GET or a tunnel still uses Java's authentication flow.
+Custom proxies can implement `BasicProxyAuthentication` to supply a
+`basicAuthorization()` value for this case.
+
+=== How the runtime handles challenges
 
 * **Java 9 and later.** `connect()` supplies the authenticator to that
 connection through `HttpURLConnection.setAuthenticator`. Two requests can
@@ -337,8 +450,10 @@ tests on Java 8. The default variant runs them on Java 17.
 The tests use local Jetty and WireMock servers and a temporary certificate.
 Each scenario runs its client in a fresh Java process to isolate the
 default authenticator and tunnel policy. Two requests in the same process
-must overlap at the proxy. The tests use shared credentials on all
-runtimes and also exercise different credentials on Java 9 and later.
+must overlap at the proxy. The tests exercise separate credentials for
+plain POST uploads on every runtime and for GET on Java 9 and later.
+They count proxy exchanges and origin requests separately, verify the
+binary payload and check that the origin never sees proxy credentials.
 
 == Building and releasing
 

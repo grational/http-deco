@@ -23,6 +23,7 @@ final class RetryResponse extends HttpResponse.StandardResponse {
 				try {
 					content = Objects.requireNonNull(reply.bytes(!reply.error()), "Missing response body")
 				} catch (IOException ex) {
+					if (reply.error()) throw ex
 					reply = reopen.call(ex)
 				}
 			}

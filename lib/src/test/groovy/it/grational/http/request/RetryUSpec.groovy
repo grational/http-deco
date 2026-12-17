@@ -82,7 +82,7 @@ class RetryUSpec extends Specification {
 	// 3. feature methods
 	def "Should obtain the result after x retries"() {
 		setup:
-			HttpRequest get = Mock()
+			HttpRequest get = Mock() { idempotent() >> true }
 			Integer counter = 1
 
 		when: 'the request to obtain the text is done'
@@ -101,7 +101,7 @@ class RetryUSpec extends Specification {
 
 	def "Should exceed the retry connection limit and raise a RuntimeException"() {
 		setup:
-			HttpRequest get = Mock()
+			HttpRequest get = Mock() { idempotent() >> true }
 			Integer counter = 1
 
 		when: 'the request to obtain the text is done'
@@ -132,7 +132,7 @@ class RetryUSpec extends Specification {
 
 	def "Should not retry on 404 Not Found and return immediately"() {
 		setup:
-			HttpRequest get = Mock()
+			HttpRequest get = Mock() { idempotent() >> true }
 
 		when: 'the request returns 404'
 			HttpResponse actualResult = new Retry(get, retries).connect()
@@ -146,7 +146,7 @@ class RetryUSpec extends Specification {
 
 	def "Should not retry on 400 Bad Request and return immediately"() {
 		setup:
-			HttpRequest get = Mock()
+			HttpRequest get = Mock() { idempotent() >> true }
 
 		when: 'the request returns 400'
 			HttpResponse actualResult = new Retry(get, retries).connect()
@@ -160,7 +160,7 @@ class RetryUSpec extends Specification {
 
 	def "Should not retry on 401 Unauthorized and return immediately"() {
 		setup:
-			HttpRequest get = Mock()
+			HttpRequest get = Mock() { idempotent() >> true }
 
 		when: 'the request returns 401'
 			HttpResponse actualResult = new Retry(get, retries).connect()
@@ -174,7 +174,7 @@ class RetryUSpec extends Specification {
 
 	def "Should retry on 500 Server Error"() {
 		setup:
-			HttpRequest get = Mock()
+			HttpRequest get = Mock() { idempotent() >> true }
 			Integer counter = 1
 
 		when: 'the request returns 500 then 200'

@@ -46,7 +46,7 @@ class Response extends HttpResponse.StandardResponse {
 	@Memoized
 	@Override
 	String text(Charset charset, Boolean exceptions) {
-		this.openInput(exceptions).getText(charset.name())
+		new String(bytes(exceptions), charset)
 	}
 
 	@Memoized

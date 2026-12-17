@@ -1,6 +1,10 @@
 import com.sun.net.httpserver.HttpServer;
 import groovy.lang.GroovySystem;
+import it.grational.http.request.BeforeSendRetry;
+import it.grational.http.request.FullRetry;
 import it.grational.http.request.Post;
+import it.grational.http.request.Retry;
+import it.grational.http.request.RetryPolicy;
 import it.grational.http.request.Put;
 
 import java.net.InetSocketAddress;
@@ -45,6 +49,14 @@ public final class Consumer {
 			if (!Arrays.equals(body, new Post(params).connect().bytes()) ||
 				!Arrays.equals(body, new Put(params).connect().bytes()))
 				throw new AssertionError("Binary round trip failed");
+			Post post = new Post(params);
+			Put put = new Put(params);
+			RetryPolicy policy = new FullRetry();
+			if (post.idempotent() || !put.idempotent() ||
+				!Arrays.equals(body, new Retry(post).connect().bytes()) ||
+				!Arrays.equals(body, new Retry(post, policy).connect().bytes()) ||
+				!Arrays.equals(body, new Retry(put, new BeforeSendRetry()).connect().bytes()))
+				throw new AssertionError("Unexpected retry behavior");
 			System.out.println("Java " + System.getProperty("java.version") + ", Groovy " + GroovySystem.getVersion());
 		} finally {
 			server.stop(0);

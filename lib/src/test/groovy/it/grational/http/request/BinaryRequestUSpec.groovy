@@ -186,7 +186,7 @@ class BinaryRequestUSpec extends Specification {
 			def upload = new Post(url: target, body: photo, headers: ['Content-Type': 'image/jpeg'], proxy: Proxy.NO_PROXY)
 
 		when:
-			def response = new Redirections(upload).connect()
+			def response = new Redirections(upload, new FullRetry()).connect()
 
 		then:
 			response.code() == 200
@@ -206,7 +206,7 @@ class BinaryRequestUSpec extends Specification {
 			def upload = new Post(url: target, body: photo, headers: ['Content-Type': 'image/jpeg'], proxy: Proxy.NO_PROXY)
 
 		when:
-			def response = new Retry(upload, 2, { attempt, limit -> }).connect()
+			def response = new Retry(upload, new FullRetry(), 2, { attempt, limit -> }).connect()
 
 		then:
 			response.bytes() == photo

@@ -6,6 +6,7 @@ import it.grational.http.response.Response
 import it.grational.http.response.HttpResponse
 import it.grational.http.header.Authorization
 import it.grational.url.UserInfo
+import it.grational.proxy.BasicProxyAuthentication
 import it.grational.proxy.NoProxy
 import it.grational.proxy.ProxyAuthentication
 import it.grational.proxy.EnvVar
@@ -29,7 +30,7 @@ import java.util.regex.Matcher
  * The subclasses Get/Head/Delete/Post/Put define what is needed and they
  * are, therefore, instantiable.
  */
-abstract class StandardRequest implements HttpRequest {
+abstract class StandardRequest implements HttpRequest, Cloneable {
 
 	protected String    method
 	protected URL       url
@@ -42,69 +43,70 @@ abstract class StandardRequest implements HttpRequest {
 	private static final String urlPattern =
 		$/(?<protocol>[^:]{3,})://(?:[^/?#]*@)?(?<residual>.*)/$
 
+	@groovy.transform.CompileStatic
+	protected StandardRequest copyForRedirect() {
+		StandardRequest copy = (StandardRequest) super.clone()
+		copy.parameters = new LinkedHashMap(parameters)
+		copy.parameters.headers = new LinkedHashMap((Map) (parameters.headers ?: [:]))
+		copy.parameters.followRedirects = false
+		return copy
+	}
+
+	@Override
+	boolean idempotent() {
+		return method in ['GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS', 'TRACE']
+	}
+
 	@Override
 	HttpResponse connect() {
-		Response result
-
 		enableCookieManagementIfNeeded()
-
-		if ( this.parameters.insecure )
+		if (parameters.insecure)
 			insecure()
 
-		openConnection().with {
-			requestMethod = this.method
+		byte[] content = bodyBytes()
+		if (content == null && method in ['POST', 'PUT'])
+			content = new byte[0]
 
-			if (this.parameters.connectTimeout)
-				setConnectTimeout ( // milliseconds
-					this.parameters.connectTimeout
-				)
-			if (this.parameters.readTimeout)
-				setReadTimeout ( // milliseconds
-					this.parameters.readTimeout
-				)
-			if (this.parameters.containsKey('allowUserInteraction'))
-				setAllowUserInteraction ( // boolean
-					this.parameters.allowUserInteraction
-				)
-			if (this.parameters.containsKey('useCaches'))
-				setUseCaches ( // boolean
-					this.parameters.useCaches
-				)
-			if (this.parameters.containsKey('followRedirects'))
-				setInstanceFollowRedirects ( // boolean
-					this.parameters.followRedirects
-				)
+		HttpURLConnection connection = openConnection(content != null)
+		connection.requestMethod = method
+		if (parameters.connectTimeout)
+			connection.connectTimeout = parameters.connectTimeout
+		if (parameters.readTimeout)
+			connection.readTimeout = parameters.readTimeout
+		if (parameters.containsKey('allowUserInteraction'))
+			connection.allowUserInteraction = parameters.allowUserInteraction
+		if (parameters.containsKey('useCaches'))
+			connection.useCaches = parameters.useCaches
+		if (parameters.containsKey('followRedirects'))
+			connection.instanceFollowRedirects = parameters.followRedirects
 
-			if (!this.parameters.headers)
-				this.parameters.headers = [:]
+		Map headers = new LinkedHashMap(parameters.headers ?: [:])
+		if (url.userInfo)
+			headers.putAll(addBasicAuth(url.userInfo))
+		appendContentTypeCharset(headers)
+		headers.each { key, value -> connection.setRequestProperty(key, value) }
+		if (parameters.cookies)
+			connection.setRequestProperty('Cookie', assembleCookies(parameters.cookies))
 
-			if (this.url.userInfo)
-				this.parameters.headers << this.addBasicAuth(this.url.userInfo)
-			
-			appendContentTypeCharset(this.parameters.headers)
-
-			this.parameters.headers.each { k, v ->
-				setRequestProperty(k,v)
-			}
-
-			if (this.parameters.cookies)
-				setRequestProperty('Cookie',assembleCookies(this.parameters.cookies))
-
-			byte[] content = this.bodyBytes()
-			if (content != null) {
-				doOutput = true
-				outputStream.withStream { OutputStream stream ->
-					stream.write(content)
-				}
-			} else {
-				connect()
-			}
-			result = new Response (
-				code: responseCode,
-				connection: delegate
-			)
+		if (content != null) {
+			// A buffered POST can be replayed by Java after a lost response.
+			connection.doOutput = true
+			connection.setFixedLengthStreamingMode((long) content.length)
+			connection.instanceFollowRedirects = false
 		}
-		return result
+
+		try {
+			connection.connect()
+		} catch (IOException failure) {
+			connection.disconnect()
+			throw new BeforeSendException(failure)
+		}
+
+		// Even obtaining the stream can send the request headers.
+		if (content != null)
+			connection.outputStream.withStream { stream -> stream.write(content) }
+
+		return new Response(code: connection.responseCode, connection: connection)
 	}
 
 	/** Keep a snapshot for signing and for subsequent attempts. */
@@ -132,7 +134,8 @@ abstract class StandardRequest implements HttpRequest {
 		body = null
 		binaryBody = null
 		parameters.headers = parameters.headers?.findAll { key, value ->
-			!key.equalsIgnoreCase('Content-Type')
+			!key.toLowerCase(Locale.ROOT).startsWith('content-') &&
+				!key.equalsIgnoreCase('Transfer-Encoding')
 		}
 	}
 
@@ -152,17 +155,26 @@ abstract class StandardRequest implements HttpRequest {
 		}
 	}
 
-	private URLConnection openConnection() {
+	private HttpURLConnection openConnection(boolean streaming) {
 		Proxy route = proxyFromEnvironment()
-		URLConnection connection = url.openConnection(route)
-		if (route instanceof ProxyAuthentication && connection instanceof HttpURLConnection) {
-			if (connection.respondsTo('setAuthenticator', Authenticator)) {
-				connection.setAuthenticator(route.authenticator())
-			} else {
-				// Java 8 only supports a process-wide authenticator.
-				Authenticator.setDefault(route.authenticator())
-			}
+		HttpURLConnection connection = url.openConnection(route)
+		if (!(route instanceof ProxyAuthentication))
+			return connection
+
+		boolean plainUpload = streaming && url.protocol == 'http' &&
+			route.type() == Proxy.Type.HTTP && route instanceof BasicProxyAuthentication
+
+		if (connection.respondsTo('setAuthenticator', Authenticator)) {
+			// A connection-specific authenticator also isolates Java's credentials cache.
+			connection.setAuthenticator(route.authenticator())
+		} else if (!plainUpload) {
+			// Java 8 only supports a process-wide authenticator for challenges.
+			Authenticator.setDefault(route.authenticator())
 		}
+
+		// A 407 challenge would require replaying the upload. Never put this in origin headers.
+		if (plainUpload && BasicProxyAuthentication.allowed())
+			connection.setRequestProperty('Proxy-Authorization', route.basicAuthorization())
 		return connection
 	}
 

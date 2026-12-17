@@ -3,13 +3,14 @@ package it.grational.proxy
 import groovy.transform.CompileStatic
 
 /**
- * Java 9+ authenticates each connection independently. On Java 8, connect()
- * replaces the process-wide authenticator. Use one stable proxy identity per
- * process because Java 8 can reuse credentials even across sequential requests.
+ * Java 9+ authenticates each connection independently. On Java 8, proxy
+ * challenges require a process-wide authenticator. Plain HTTP uploads send
+ * Basic directly, but Java 8 can still reuse cached credentials from other
+ * requests. Keep one stable proxy identity per Java 8 process.
  */
 @CompileStatic
-class HttpAuthProxy extends HttpProxy implements ProxyAuthentication {
-	private final Authenticator credentials
+class HttpAuthProxy extends HttpProxy implements BasicProxyAuthentication {
+	private final Credentials credentials
 
 	HttpAuthProxy(Map params) {
 		super(params)
@@ -21,6 +22,13 @@ class HttpAuthProxy extends HttpProxy implements ProxyAuthentication {
 	@Override
 	Authenticator authenticator() {
 		return credentials
+	}
+
+	@Override
+	String basicAuthorization() {
+		PasswordAuthentication auth = credentials.password
+		String pair = auth.userName + ':' + new String(auth.password)
+		return 'Basic ' + Base64.encoder.encodeToString(pair.getBytes('ISO-8859-1'))
 	}
 
 	private static final class Credentials extends Authenticator {

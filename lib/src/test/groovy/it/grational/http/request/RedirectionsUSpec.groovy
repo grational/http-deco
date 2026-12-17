@@ -281,7 +281,7 @@ class RedirectionsUSpec extends Specification {
 			response.url()  == destination.toURL()
 	}
 
-	def "Should preserve POST method when receiving a method-preserving redirect"() {
+	def "Should preserve POST method when explicitly permitted to resend"() {
 		given:
 			String postPath = "/${status}/post"
 			String postUrl = "${http.origin}${postPath}"
@@ -313,7 +313,8 @@ class RedirectionsUSpec extends Specification {
 					body,
 					[:],
 					null
-				)
+				),
+				new FullRetry()
 			).connect()
 
 		then:
@@ -322,7 +323,7 @@ class RedirectionsUSpec extends Specification {
 			response.url()  == destination.toURL()
 
 		where:
-			status << [307, 308]
+			status << [301, 302, 307, 308]
 	}
 
   // 4. helper methods

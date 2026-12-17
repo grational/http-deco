@@ -1,6 +1,9 @@
 package it.grational.test
 
 import it.grational.http.request.Get
+import it.grational.http.request.Post
+import it.grational.http.request.Redirections
+import it.grational.http.request.Retry
 import it.grational.proxy.HttpAuthProxy
 
 import java.util.concurrent.Callable
@@ -15,6 +18,8 @@ class ProxyProbe {
 	static void main(String[] args) {
 		def policy = 'jdk.http.auth.tunneling.disabledSchemes'
 		def initial = System.getProperty(policy)
+		def plainPolicy = 'jdk.http.auth.proxying.disabledSchemes'
+		def plainInitial = System.getProperty(plainPolicy)
 		def port = args[0].toInteger()
 		def url = args[1]
 		def mode = args[2]
@@ -31,14 +36,20 @@ class ProxyProbe {
 		)
 		assert user(port, PROXY) == 'application'
 
+		boolean upload = mode.startsWith('post-')
+		if (upload)
+			mode = mode.substring(5)
 		if (mode == 'concurrent') {
-			concurrent(url, proxy)
+			concurrent(url, proxy, upload)
 		} else {
 			Proxy route = mode == 'direct' ? Proxy.NO_PROXY : proxy
-			if (mode == 'environment')
+			if (mode in ['environment', 'excluded'])
 				route = null
 			try {
-				fetch(url, route)
+				if (upload)
+					send(url, route, mode)
+				else
+					fetch(url, route)
 				assert mode != 'blocked'
 			} catch (IOException ex) {
 				assert mode == 'blocked'
@@ -47,9 +58,10 @@ class ProxyProbe {
 		}
 
 		assert System.getProperty(policy) == initial
+		assert System.getProperty(plainPolicy) == plainInitial
 		if (System.getProperty('java.specification.version') != '1.8') {
 			assert Authenticator.getDefault().is(application)
-		} else if (mode == 'direct') {
+		} else if (mode == 'direct' || (upload && url.startsWith('http:') && mode != 'redirect')) {
 			assert user(port, PROXY) == 'application'
 		} else {
 			assert user(port, PROXY) == 'proxy-user'
@@ -65,15 +77,36 @@ class ProxyProbe {
 		)?.userName
 	}
 
-	private static void concurrent(String url, Proxy proxy) {
+	private static void concurrent(String url, Proxy proxy, boolean upload) {
 		def pool = Executors.newFixedThreadPool(2)
 		try {
-			def first = pool.submit({ fetch(url + '/first', proxy) } as Callable)
-			def second = pool.submit({ fetch(url + '/second', null) } as Callable)
+			def call = { String path, Proxy route ->
+				if (upload)
+					send(url + path, route, 'concurrent')
+				else
+					fetch(url + path, route)
+			}
+			def first = pool.submit({ call('/first', proxy) } as Callable)
+			def second = pool.submit({ call('/second', null) } as Callable)
 			first.get(15, SECONDS)
 			second.get(15, SECONDS)
 		} finally {
 			pool.shutdownNow()
+		}
+	}
+
+	private static void send(String url, Proxy proxy, String mode) {
+		def upload = new Post(
+			url: new URI(url).toURL(), proxy: proxy, body: [0, -1, 42] as byte[],
+			connectTimeout: 5000, readTimeout: 10000
+		).withBasicAuth('origin-user', 'origin-pass')
+		def response = new Redirections(new Retry(upload)).connect()
+		assert !upload.toString().contains('Proxy-Authorization')
+		if (mode in ['wrong', 'disabled']) {
+			assert response.code() == 407
+		} else {
+			assert response.code() == 200
+			assert response.text() == 'from origin'
 		}
 	}
 
