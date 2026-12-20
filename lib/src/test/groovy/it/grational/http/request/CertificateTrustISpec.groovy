@@ -3,6 +3,8 @@ package it.grational.http.request
 import com.github.tomakehurst.wiremock.WireMockServer
 import it.grational.test.LocalCertificates
 import spock.lang.Shared
+import spock.lang.Isolated
+import javax.net.ssl.SSLContext
 import spock.lang.Specification
 import spock.lang.TempDir
 import javax.net.ssl.HttpsURLConnection
@@ -17,6 +19,7 @@ import java.time.Instant
 import static com.github.tomakehurst.wiremock.client.WireMock.*
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options
 
+@Isolated
 class CertificateTrustISpec extends Specification {
 	@TempDir @Shared File directory
 	@Shared LocalCertificates certificates
@@ -24,7 +27,7 @@ class CertificateTrustISpec extends Specification {
 
 	def setupSpec() {
 		certificates = new LocalCertificates(directory)
-		['trusted', 'expired', 'future', 'wrong.host', 'expired-wrong'].each { name ->
+		['trusted', 'expired', 'future', 'wrong.host', 'expired-wrong', 'self-signed', 'untrusted-root', 'revoked', 'pinning-test'].each { name ->
 			stores[name] = certificates.serverStore(name)
 		}
 	}
@@ -127,18 +130,58 @@ class CertificateTrustISpec extends Specification {
 			modern << transports()
 	}
 
-	def 'trust rejects insecure mode, plain addresses and invalid deadlines'() {
+	def 'insecure bypasses certificate and hostname checks for #scenario on this request only, modern = #modern'() {
+		given:
+			def server = local(scenario)
+			def operation = operationFor(server, modern)
+			def previous = SSLContext.getDefault()
+			def previousFactory = HttpsURLConnection.defaultSSLSocketFactory
+			def context = certificates.clientContext(scenario)
+			def factory = context.socketFactory
+			SSLContext.setDefault(context)
+			HttpsURLConnection.defaultSSLSocketFactory = factory
+			def verifier = HttpsURLConnection.defaultHostnameVerifier
+			def property = 'jdk.internal.httpclient.disableHostnameVerification'
+			def initial = System.getProperty(property)
+		expect:
+			operation.withParameter('insecure', true).connect().text() == 'done'
+			rejected(operationFor(server, modern))
+			rejected(operation.withParameter('insecure', false))
+			server.allServeEvents.size() == 1
+			SSLContext.getDefault().is(context)
+			HttpsURLConnection.defaultSSLSocketFactory.is(factory)
+			HttpsURLConnection.defaultHostnameVerifier.is(verifier)
+			System.getProperty(property) == initial
+		cleanup:
+			SSLContext.setDefault(previous)
+			HttpsURLConnection.defaultSSLSocketFactory = previousFactory
+			server?.stop()
+		where:
+			[scenario, modern] << [['expired', 'future', 'wrong.host', 'expired-wrong', 'self-signed', 'untrusted-root', 'revoked', 'pinning-test'],
+				transports()].combinations()
+	}
+
+	def 'explicit insecure overrides a different certificate until switched off, modern = #modern'() {
+		given:
+			def server = local('expired')
+			def params = [url: "https://127.0.0.1:${server.httpsPort()}/test", proxy: Proxy.NO_PROXY,
+				insecure: true, trust: new TrustedCertificate(leaf('trusted'))]
+			def operation = modern ? new Patch(params) : new Get(params)
+		expect:
+			operation.connect().text() == 'done'
+			rejected(operation.withParameter('insecure', false))
+			operation.withParameter('insecure', true).withParameter('trust', params.trust).connect().text() == 'done'
+			server.allServeEvents.size() == 2
+		cleanup:
+			server?.stop()
+		where:
+			modern << transports()
+	}
+
+	def 'trust rejects plain addresses and invalid deadlines'() {
 		given:
 			def cert = leaf('expired')
 			def trust = new TrustedCertificate(cert)
-		when:
-			new Get(url: 'https://localhost', trust: trust, insecure: true)
-		then:
-			thrown(IllegalArgumentException)
-		when:
-			new Get(url: 'https://localhost', insecure: true).withParameter('trust', trust)
-		then:
-			thrown(IllegalArgumentException)
 		when:
 			new Post(url: 'http://localhost', trust: trust)
 		then:

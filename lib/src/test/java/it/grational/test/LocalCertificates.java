@@ -89,6 +89,10 @@ public final class LocalCertificates {
 	}
 
 	public SSLSocketFactory clientFactory(String scenario) throws Exception {
+		return clientContext(scenario).getSocketFactory();
+	}
+
+	public SSLContext clientContext(String scenario) throws Exception {
 		TrustManagerFactory factory = TrustManagerFactory.getInstance("PKIX");
 		KeyStore anchors = KeyStore.getInstance("JKS");
 		anchors.load(null, null);
@@ -130,6 +134,6 @@ public final class LocalCertificates {
 		}
 		SSLContext context = SSLContext.getInstance("TLS");
 		context.init(null, trust, null);
-		return context.getSocketFactory();
+		return context;
 	}
 }

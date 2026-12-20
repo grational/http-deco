@@ -38,7 +38,7 @@ final class ValidParameters {
 		options = new LinkedHashMap(input.parameters ?: [:])
 		options.putAll(input.subMap(OPTIONS))
 		options.replaceAll { key, value -> option(key, value) }
-		checkTrust(url, options.trust, options.insecure)
+		checkTrust(url, options.trust)
 		proxy = options.remove('proxy')
 		payload = input.subMap(fields)
 		if (requireOne && (payload.size() != 1 || payload.values().first() == null))
@@ -78,9 +78,9 @@ final class ValidParameters {
 		return value
 	}
 
-	static void checkTrust(URL url, Object trust, Boolean insecure) {
-		if (trust != null && (url.protocol != 'https' || insecure))
-			throw new IllegalArgumentException("'trust' requires HTTPS and cannot be combined with 'insecure'")
+	static void checkTrust(URL url, Object trust) {
+		if (trust != null && url.protocol != 'https')
+			throw new IllegalArgumentException("'trust' requires HTTPS")
 	}
 
 	private static void invalid(String key) {

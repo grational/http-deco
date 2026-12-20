@@ -28,15 +28,14 @@ public final class HttpClientTransport implements Transport {
 			throw new UnsupportedOperationException("Disable jdk.httpclient.enableAllMethodRetry before using uploads");
 		if (route.type() == Proxy.Type.SOCKS)
 			throw new UnsupportedOperationException("HttpClientTransport does not support SOCKS proxies");
-		if (Boolean.TRUE.equals(options.get("insecure")))
-			throw new UnsupportedOperationException("Use a trusted certificate or UrlConnectionTransport");
 		if (options.containsKey("allowUserInteraction") || options.containsKey("useCaches"))
 			throw new UnsupportedOperationException("allowUserInteraction and useCaches require UrlConnectionTransport");
 
 		HttpClient.Builder client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
 			.followRedirects(HttpClient.Redirect.NEVER).proxy(ProxySelector.of((InetSocketAddress) route.address()));
 		TrustedCertificate trust = (TrustedCertificate) options.get("trust");
-		if (trust != null) client.sslContext(trust.context());
+		if (Boolean.TRUE.equals(options.get("insecure"))) client.sslContext(InsecureTrust.context());
+		else if (trust != null) client.sslContext(trust.context());
 		int connect = timeout(options, "connectTimeout");
 		if (connect > 0) client.connectTimeout(Duration.ofMillis(connect));
 		CookieHandler cookies = CookieHandler.getDefault();

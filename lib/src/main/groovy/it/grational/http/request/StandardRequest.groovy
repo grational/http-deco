@@ -61,6 +61,9 @@ abstract class StandardRequest implements Preparable, Cloneable {
 			content = new byte[0]
 
 		Map options = new LinkedHashMap(parameters)
+		// Suspend the pin for this send only. Switching insecure off restores it.
+		if (options.insecure)
+			options.remove('trust')
 		Map headers = new TreeMap(String.CASE_INSENSITIVE_ORDER)
 		headers.putAll(options.remove('headers') ?: [:])
 		Map cookies = options.remove('cookies')
@@ -160,9 +163,8 @@ abstract class StandardRequest implements Preparable, Cloneable {
 		def value
 	) {
 		def checked = ValidParameters.option(key, value)
-		if (key == 'trust' || key == 'insecure')
-			ValidParameters.checkTrust(url, key == 'trust' ? checked : parameters.trust,
-				key == 'insecure' ? checked : parameters.insecure)
+		if (key == 'trust')
+			ValidParameters.checkTrust(url, checked)
 		if (key == 'proxy')
 			proxy = checked
 		else

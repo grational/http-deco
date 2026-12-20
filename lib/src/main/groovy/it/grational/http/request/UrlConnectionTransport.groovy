@@ -6,12 +6,7 @@ import it.grational.proxy.BasicProxyAuthentication
 import it.grational.proxy.ProxyAuthentication
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSession
-import javax.net.ssl.TrustManager
-import javax.net.ssl.X509TrustManager
-import java.security.cert.X509Certificate
-import java.security.SecureRandom
 
 /** The default transport on all supported Java versions. */
 final class UrlConnectionTransport implements Transport {
@@ -87,21 +82,7 @@ final class UrlConnectionTransport implements Transport {
 	}
 
 	private static void insecure(HttpsURLConnection connection) {
-		TrustManager[] trustAll = new TrustManager[] {
-			new X509TrustManager() {
-				X509Certificate[] getAcceptedIssuers() { return null }
-				void checkClientTrusted(X509Certificate[] certs, String authType) {}
-				void checkServerTrusted(X509Certificate[] certs, String authType) {}
-			}
-		}
-
-		SSLContext context = SSLContext.getInstance('TLS')
-		context.init (
-			null,
-			trustAll,
-			new SecureRandom()
-		)
-		connection.setSSLSocketFactory(context.socketFactory)
+		connection.setSSLSocketFactory(InsecureTrust.context().socketFactory)
 		connection.setHostnameVerifier({ String hostname, SSLSession session -> true } as HostnameVerifier)
 	}
 }
