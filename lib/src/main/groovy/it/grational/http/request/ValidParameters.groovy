@@ -9,7 +9,7 @@ final class ValidParameters {
 	private static final List TIMEOUTS = ['connectTimeout', 'readTimeout']
 	private static final List FLAGS = ['followRedirects', 'allowUserInteraction', 'useCaches', 'insecure']
 	private static final List MAPS = ['headers', 'cookies']
-	private static final List OPTIONS = TIMEOUTS + FLAGS + MAPS + ['charset', 'proxy']
+	private static final List OPTIONS = TIMEOUTS + FLAGS + MAPS + ['charset', 'proxy', 'transport']
 
 	final URL url
 	final Proxy proxy
@@ -56,6 +56,8 @@ final class ValidParameters {
 			invalid(key)
 		if (value == null)
 			return null
+		if (key == 'transport' && !(value instanceof Transport))
+			invalid(key)
 		if (key in FLAGS && !(value instanceof Boolean))
 			invalid(key)
 		if (key in TIMEOUTS) {

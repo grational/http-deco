@@ -193,7 +193,10 @@ class AwsSignV4USpec extends Specification {
 	// Retain the original signatures when the port really is the default.
 	def 'omits the default port when signing #address'() {
 		given:
-			def request = new CapturedPost(url: new URI(address).toURL(), json: commonBody)
+			def request = new JsonPost(url: new URI(address).toURL(), json: commonBody, transport: {
+				def content = it.headers().Authorization.getBytes('UTF-8')
+				new HttpResponse.CustomResponse(200, new ByteArrayInputStream(content))
+			} as Transport)
 
 		when:
 			def response = new AwsSignV4(
@@ -208,18 +211,6 @@ class AwsSignV4USpec extends Specification {
 			address                                             | timestamp          || expected
 			'http://localhost:80/path/to/resource?q1=v1&q2=v2'  | '20231027T172621Z' || '6f5b99a18d22639f5c2f2b2ef1629cdf6a7e10eb77599efedf490d6de4b064e1'
 			'https://localhost/path/to/resource?q3'             | '20231029T092650Z' || 'f6b56a48c08d26bcfc153d91063f04923df35bd4d4384172c5979b0018624d69'
-	}
-
-	private static class CapturedPost extends JsonPost {
-		CapturedPost(Map params) {
-			super(params)
-		}
-
-		@Override
-		protected HttpResponse send(PreparedRequest request) {
-			def content = request.headers().Authorization.getBytes('UTF-8')
-			new HttpResponse.CustomResponse(200, new ByteArrayInputStream(content))
-		}
 	}
 
 	private AwsSignV4 signed(HttpRequest request, String service) {

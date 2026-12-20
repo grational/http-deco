@@ -19,7 +19,7 @@ abstract class FunctionalRequest implements Preparable, Cloneable {
 	@groovy.transform.CompileStatic
 	HttpRequest withPrepared(PreparedRequest request) {
 		FunctionalRequest copy = (FunctionalRequest) super.clone()
-		copy.origin = ((Preparable) origin).withPrepared(request)
+		copy.@origin = ((Preparable) origin).withPrepared(request)
 		return copy
 	}
 
