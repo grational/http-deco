@@ -129,7 +129,7 @@ class AuthenticatedProxyISpec extends Specification {
 			identities = secondUser == 'proxy-user' ? 'the same credentials' : 'different credentials'
 	}
 
-	private static void createCertificate(File store) {
+	static void createCertificate(File store) {
 		def process = new ProcessBuilder(
 			new File(System.getProperty('java.home'), 'bin/keytool').path,
 			'-genkeypair', '-keyalg', 'RSA', '-keysize', '2048', '-dname', 'CN=localhost',
@@ -144,7 +144,7 @@ class AuthenticatedProxyISpec extends Specification {
 		}
 	}
 
-	private static Process probe(int port, String url, File store, String mode, String user = 'proxy-user') {
+	static Process probe(int port, String url, File store, String mode, String user = 'proxy-user') {
 		def classpath = [ProxyProbe, Get, GroovySystem, JsonSlurper].collect {
 			new File(it.protectionDomain.codeSource.location.toURI()).path
 		}.join(File.pathSeparator)
@@ -152,7 +152,7 @@ class AuthenticatedProxyISpec extends Specification {
 		if (store?.exists())
 			command.addAll(['-Djavax.net.ssl.trustStore=' + store.path,
 				'-Djavax.net.ssl.trustStoreType=PKCS12', '-Djavax.net.ssl.trustStorePassword=password'])
-		String route = mode.replaceFirst('^post-', '')
+		String route = mode.replaceFirst('^(post|patch)-', '')
 		if (route == 'disabled')
 			command.add('-Djdk.http.auth.proxying.disabledSchemes=Digest, bAsIc')
 		if (route in ['proxy', 'environment'] && store?.exists())

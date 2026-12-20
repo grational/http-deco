@@ -38,6 +38,7 @@ class CacheFidelityUSpec extends Specification {
 					it.cookie('a').value == '1' && it.cookie('b').value == '2'
 			}
 			first.bytes(false) == data
+			first.headers()['X-Value'] == ['exact']
 			!stored.contains('private')
 			server.verify(1, getRequestedFor(urlEqualTo('/data')))
 

@@ -5,6 +5,8 @@ import com.github.tomakehurst.wiremock.client.BasicCredentials
 import it.grational.proxy.HttpAuthProxy
 import it.grational.test.AuthenticatedProxy
 import spock.lang.Specification
+import spock.lang.TempDir
+import static java.util.concurrent.TimeUnit.SECONDS
 import static com.github.tomakehurst.wiremock.client.WireMock.*
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options
 import static com.github.tomakehurst.wiremock.http.Fault.EMPTY_RESPONSE
@@ -89,5 +91,73 @@ class ModernTransportISpec extends Specification {
 				.withBasicAuth(new BasicCredentials('origin', 'pass')).withHeader('Proxy-Authorization', absent()))
 		cleanup:
 			proxy?.close()
+	}
+
+	def 'the explicit modern transport honors the exchange timeout without retrying POST'() {
+		given:
+			server.stubFor(post('/order').willReturn(ok('late').withFixedDelay(2000)))
+			def upload = new Post(url: target, proxy: Proxy.NO_PROXY, transport: new HttpClientTransport(),
+				readTimeout: 500, body: data)
+		when:
+			new Retry(upload).connect()
+		then:
+			def failure = thrown(IOException)
+			failure.class.simpleName == 'HttpTimeoutException'
+			server.verify(1, postRequestedFor(urlEqualTo('/order')))
+	}
+
+	def 'an authenticated tunnel never silently drops origin authentication'() {
+		given:
+			def proxy = new AuthenticatedProxy(server.port(), -1, 'not used')
+			def route = new HttpAuthProxy(host: '127.0.0.1', port: proxy.port(), username: 'proxy', password: 'pass')
+			def upload = new Patch(url: 'https://127.0.0.1/order', proxy: route, body: data)
+		when:
+			upload.withBasicAuth('origin', 'pass').connect()
+		then:
+			def failure = thrown(UnsupportedOperationException)
+			failure.message.contains('CONNECT')
+			proxy.attempts.empty
+		cleanup:
+			proxy?.close()
+	}
+
+	def 'a method-preserving redirect needs permission to replay PATCH'() {
+		given:
+			server.stubFor(patch(urlEqualTo('/order')).willReturn(
+				aResponse().withStatus(307).withHeader('Location', '/destination')))
+			server.stubFor(patch(urlEqualTo('/destination')).willReturn(ok('done')))
+			def upload = new Patch(url: target, body: data, proxy: Proxy.NO_PROXY)
+		expect:
+			new Redirections(upload, new FullRetry()).connect().text() == 'done'
+			server.verify(1, patchRequestedFor(urlEqualTo('/order')).withRequestBody(binaryEqualTo(data)))
+			server.verify(1, patchRequestedFor(urlEqualTo('/destination')).withRequestBody(binaryEqualTo(data)))
+	}
+
+	@TempDir File directory
+
+	def 'PATCH authenticates the proxy before sending any bytes through the encrypted tunnel'() {
+		given:
+			def store = new File(directory, 'origin.p12')
+			AuthenticatedProxyISpec.createCertificate(store)
+			def origin = new WireMockServer(options().bindAddress('127.0.0.1').dynamicPort()
+				.dynamicHttpsPort().keystorePath(store.path).keystoreType('PKCS12')
+				.keystorePassword('password').keyManagerPassword('password'))
+			origin.start()
+			origin.stubFor(patch(urlEqualTo('/private')).willReturn(ok('from origin')))
+			def expected = 'Basic ' + 'proxy-user:proxy-pass'.bytes.encodeBase64()
+			def proxy = new AuthenticatedProxy(origin.port(), origin.httpsPort(), expected)
+			def address = "https://127.0.0.1:${origin.httpsPort()}/private"
+		when:
+			def child = AuthenticatedProxyISpec.probe(proxy.port(), address, store, 'patch-proxy')
+		then:
+			child.waitFor(20, SECONDS)
+			child.exitValue() == 0
+			proxy.attempts == ['CONNECT challenge', 'CONNECT accepted']
+			origin.verify(1, patchRequestedFor(urlEqualTo('/private'))
+				.withRequestBody(binaryEqualTo([0, -1, 42] as byte[])).withHeader('Proxy-Authorization', absent()))
+		cleanup:
+			child?.destroyForcibly()
+			proxy?.close()
+			origin?.stop()
 	}
 }

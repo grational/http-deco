@@ -106,6 +106,12 @@ class CertificateTrustISpec extends Specification {
 		then:
 			thrown(SSLException)
 			server.allServeEvents.size() == 1
+			operation.withParameter('insecure', true).connect().text() == 'done'
+		when:
+			operation.withParameter('insecure', false).connect()
+		then:
+			thrown(SSLException)
+			server.allServeEvents.size() == 2
 		cleanup:
 			server?.stop()
 		where:

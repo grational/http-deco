@@ -2,6 +2,7 @@ package it.grational.test
 
 import it.grational.http.request.Get
 import it.grational.http.request.Post
+import it.grational.http.request.Patch
 import it.grational.http.request.Redirections
 import it.grational.http.request.Retry
 import it.grational.proxy.HttpAuthProxy
@@ -36,6 +37,8 @@ class ProxyProbe {
 		)
 		assert user(port, PROXY) == 'application'
 
+		boolean patch = mode.startsWith('patch-')
+		if (patch) mode = mode.substring(6)
 		boolean upload = mode.startsWith('post-')
 		if (upload)
 			mode = mode.substring(5)
@@ -46,7 +49,12 @@ class ProxyProbe {
 			if (mode in ['environment', 'excluded'])
 				route = null
 			try {
-				if (upload)
+				if (patch) {
+					def result = new Patch(url: url, proxy: route, body: [0, -1, 42] as byte[],
+						connectTimeout: 5000, readTimeout: 10000).connect()
+					assert result.code() == 200
+					assert result.text() == 'from origin'
+				} else if (upload)
 					send(url, route, mode)
 				else
 					fetch(url, route)
