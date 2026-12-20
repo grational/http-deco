@@ -53,13 +53,13 @@ The http-decò library is available through JitPack. Groovy is an exported
 runtime dependency, so select the artifact matching the Groovy major used by
 your application.
 
-[NOTE]
+[IMPORTANT]
 ====
-The four 6.0.0 artifacts have been rebuilt under their existing version
-numbers. If you already resolved 6.0.0, refresh your local dependency cache.
-For Gradle, run the usual build with `--refresh-dependencies`. Also check
-any internal mirror serving the old binaries. See <<Caching responses>>
-when sharing application cache entries with older clients.
+All 6.0.0 tags include a Groovy suffix, including `-g6`. The previous
+tags with a leading `v` have been retired. Change the dependency itself
+and refresh caches with `--refresh-dependencies` in Gradle. Check mirrors
+if they already served `6.0.0-g5`. See <<Caching responses>> before
+sharing application cache entries with older clients.
 ====
 
 == Migrating from 5.x to 6.0.0
@@ -74,10 +74,10 @@ For authenticated HTTP proxies see <<Authenticating through a proxy>>.
 |===
 | Version | Groovy | Java | Local variant
 
-| `vX.Y.Z` | 6 | 17 | `g6`
-| `vX.Y.Z-g5` | 5 | 11 | `g5`
-| `vX.Y.Z-g4` | 4 | 8 | `g4`
-| `vX.Y.Z-g3` | 3 | 8 | `g3`
+| `6.0.0-g6` | 6 | 17 | `g6`
+| `6.0.0-g5` | 5 | 11 | `g5`
+| `6.0.0-g4` | 4 | 8 | `g4`
+| `6.0.0-g3` | 3 | 8 | `g3`
 |===
 
 A Groovy 3 application can use the following dependency.
@@ -88,7 +88,7 @@ repositories {
 }
 
 dependencies {
-	implementation 'com.github.grational:http-deco:v6.0.0-g3'
+	implementation 'com.github.grational:http-deco:6.0.0-g3'
 }
 ```
 
@@ -97,7 +97,7 @@ The equivalent Maven dependency goes in `pom.xml`.
 <dependency>
 	<groupId>com.github.grational</groupId>
 	<artifactId>http-deco</artifactId>
-	<version>v6.0.0-g3</version>
+	<version>6.0.0-g3</version>
 </dependency>
 ```
 
@@ -109,7 +109,7 @@ If a script uses only the other features, exclude Jedis on that script.
 ```groovy
 @GrabResolver(name='jitpack', root='https://jitpack.io')
 @GrabExclude('redis.clients:jedis')
-@Grab('com.github.grational:http-deco:v6.0.0-g3')
+@Grab('com.github.grational:http-deco:6.0.0-g3')
 import it.grational.http.request.Get
 ```
 
@@ -671,10 +671,12 @@ done
 
 Local builds default to Groovy 6 and use separate `lib/build/gN` directories.
 JitPack passes the requested tag as `-PjitpackVersion`. The tag selects the
-variant and sets the exact Maven version, including the leading `v`.
+variant and sets the exact Maven version. Published releases require
+`X.Y.Z-gN`. A commit hash or branch snapshot defaults to Groovy 6.
 
 Run `tools/release.sh --dry-run X.Y.Z` with a numeric version to check the
-four coordinates locally. Each build publishes to a temporary Maven repository.
+four coordinates locally. The script adds each suffix automatically.
+Each build publishes to a temporary Maven repository.
 A separate Java project in `tools/consumer` resolves the library, compiles
 against it and runs on the minimum Java version. Run the tests sequentially
 because some test servers use fixed ports.
