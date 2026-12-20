@@ -50,16 +50,18 @@ public final class HttpClientTransport implements Transport {
 					&& !name.equalsIgnoreCase("Proxy-Authorization"))
 				message.header(name, value);
 		});
-		if (route instanceof ProxyAuthentication) {
-			if ("https".equals(request.url().getProtocol())) {
-				if (request.headers().containsKey("Authorization"))
-					throw new UnsupportedOperationException("Use UrlConnectionTransport for dual authentication over CONNECT");
-				client.authenticator(((ProxyAuthentication) route).authenticator());
-			} else if (route instanceof BasicProxyAuthentication && BasicProxyAuthentication.allowed()) {
+		boolean tunnel = "https".equals(request.url().getProtocol());
+		if (route instanceof BasicProxyAuthentication) {
+			// A client authenticator can discard Authorization or replay a request after a 401.
+			// For HTTPS the JDK sends Proxy-Authorization only on CONNECT.
+			if (BasicProxyAuthentication.allowed(tunnel))
 				message.header("Proxy-Authorization", ((BasicProxyAuthentication) route).basicAuthorization());
-			} else {
+			else if (!tunnel)
 				throw new UnsupportedOperationException("Plain HTTP proxy requires enabled preemptive Basic authentication");
-			}
+		} else if (route instanceof ProxyAuthentication) {
+			if (!tunnel || request.headers().containsKey("Authorization"))
+				throw new UnsupportedOperationException("A challenge-only proxy requires CONNECT without origin Authorization");
+			client.authenticator(((ProxyAuthentication) route).authenticator());
 		}
 
 		int read = timeout(options, "readTimeout");
@@ -73,7 +75,11 @@ public final class HttpClientTransport implements Transport {
 				Collections.reverse(recentFirst);
 				headers.put(name, recentFirst);
 			});
-			return new StoredResponse(reply.uri().toURL(), reply.statusCode(), headers, reply.body());
+			// A refused CONNECT can return 407 without invoking the byte-array body handler.
+			byte[] content = reply.body();
+			if (reply.statusCode() == HttpURLConnection.HTTP_PROXY_AUTH && content == null)
+				content = new byte[0];
+			return new StoredResponse(reply.uri().toURL(), reply.statusCode(), headers, content);
 		} catch (InterruptedException interrupted) {
 			pending.cancel(true);
 			Thread.currentThread().interrupt();

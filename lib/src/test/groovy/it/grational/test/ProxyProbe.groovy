@@ -3,6 +3,7 @@ package it.grational.test
 import it.grational.http.request.Get
 import it.grational.http.request.Post
 import it.grational.http.request.Patch
+import it.grational.http.request.HttpClientTransport
 import it.grational.http.request.Redirections
 import it.grational.http.request.Retry
 import it.grational.proxy.HttpAuthProxy
@@ -37,8 +38,8 @@ class ProxyProbe {
 		)
 		assert user(port, PROXY) == 'application'
 
-		boolean patch = mode.startsWith('patch-')
-		if (patch) mode = mode.substring(6)
+		boolean modern = mode.startsWith('modern-')
+		if (modern) mode = mode.substring(7)
 		boolean upload = mode.startsWith('post-')
 		if (upload)
 			mode = mode.substring(5)
@@ -49,18 +50,15 @@ class ProxyProbe {
 			if (mode in ['environment', 'excluded'])
 				route = null
 			try {
-				if (patch) {
-					def result = new Patch(url: url, proxy: route, body: [0, -1, 42] as byte[],
-						connectTimeout: 5000, readTimeout: 10000).connect()
-					assert result.code() == 200
-					assert result.text() == 'from origin'
-				} else if (upload)
+				if (modern)
+					sendThroughTunnel(url, route, mode)
+				else if (upload)
 					send(url, route, mode)
 				else
 					fetch(url, route)
-				assert mode != 'blocked'
+				assert modern || mode != 'blocked'
 			} catch (IOException ex) {
-				assert mode == 'blocked'
+				assert !modern && mode == 'blocked'
 				assert ex.message.contains('407')
 			}
 		}
@@ -101,6 +99,34 @@ class ProxyProbe {
 		} finally {
 			pool.shutdownNow()
 		}
+	}
+
+	private static void sendThroughTunnel(String url, Proxy route, String mode) {
+		def params = [url: url, proxy: route, body: [0, -1, 42] as byte[], connectTimeout: 5000, readTimeout: 10000]
+		def upload = mode == 'post' ? new Post(params).withParameter('transport', new HttpClientTransport()) : new Patch(params)
+		if (mode == 'bearer')
+			upload.withHeader('authorization', 'Bearer origin-token')
+		else if (mode != 'proxy')
+			upload.withBasicAuth('origin-user', 'origin-pass')
+		if (mode in ['basic', 'direct', 'excluded'])
+			upload.withHeader('pRoXy-Authorization', 'stale')
+		def before = upload.prepare().headers()
+		def request = new Redirections(new Retry(upload, 2, { a, b -> assert false }))
+		try {
+			def reply = request.connect()
+			assert mode != 'lost'
+			int status = [blocked: 407, rejected: 407, denied: 401, busy: 503, preserve: 307][mode] ?: 200
+			assert reply.code() == status
+			if (status == 200) assert reply.text() == 'from origin'
+			if (status == 407) {
+				assert reply.error()
+				assert reply.header('Proxy-Authenticate') == 'Basic realm="test"'
+				assert reply.bytes(false).length == 0
+			}
+		} catch (IOException failure) {
+			assert mode == 'lost'
+		}
+		assert upload.prepare().headers() == before
 	}
 
 	private static void send(String url, Proxy proxy, String mode) {

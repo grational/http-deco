@@ -236,12 +236,8 @@ redirects to `Redirections` and cannot mark an ambiguous failure as
 `BeforeSendException`. Leave `jdk.httpclient.enableAllMethodRetry` disabled.
 The transport rejects uploads if that system property enables implicit replay.
 For `useCaches`, `allowUserInteraction` or a SOCKS (Socket Secure) proxy, use the default
-transport. A plain authenticated HTTP proxy requires preemptive Basic
-authentication. The Java 11 transport supports an authenticated CONNECT
-tunnel, but rejects a simultaneous origin `Authorization` header before
-sending anything. Some Java runtimes discard that header when an
-authenticator is installed. Use `UrlConnectionTransport` for that combination
-on existing methods.
+transport. For a Basic proxy and a separately authenticated destination,
+see <<Two credentials with HttpClientTransport>>.
 
 A custom `Transport` implements `send(PreparedRequest)`. It receives
 `method()`, `url()`, `headers()`, `body()`, `options()` and `proxy()`.
@@ -583,6 +579,44 @@ disabled scheme, the Java option is `-Djdk.http.auth.tunneling.disabledSchemes=`
 An empty value clears the entire list. If other schemes are disabled, keep
 them in the list. The library never changes this setting.
 
+=== Two credentials with HttpClientTransport
+
+On Java 11 and later, use `HttpAuthProxy` for the proxy and `withBasicAuth`
+or an explicit `Authorization` header for the service. This also applies
+to a proxy selected through `https_proxy`. The tunnel policy above still applies.
+
+```groovy
+import it.grational.http.request.JsonPatch
+import it.grational.proxy.HttpAuthProxy
+
+def proxy = new HttpAuthProxy(
+	host: 'proxy.example.org', port: 3128,
+	username: System.getenv('PROXY_USER'), password: System.getenv('PROXY_PASSWORD')
+)
+def reply = new JsonPatch(
+	url: 'https://example.org/orders/42', proxy: proxy, map: [enabled: true]
+).withBasicAuth(System.getenv('SERVICE_USER'), System.getenv('SERVICE_PASSWORD')).connect()
+```
+
+When Basic is allowed, `HttpClientTransport` sends `Proxy-Authorization`
+on the first `CONNECT` to the selected proxy. Only the service receives
+`Authorization` inside the encrypted tunnel. The transport takes the proxy
+header from the selected route and ignores any caller-supplied proxy header.
+It installs no authenticator for a Basic proxy, so neither a proxy refusal
+(407) nor a service refusal (401) triggers an authentication replay.
+A blocked Basic scheme leaves the tunnel request without proxy credentials.
+A refused tunnel never reaches the service.
+
+For a plain HTTP destination the proxy can see both headers. Use HTTPS
+to keep the service credentials private from the proxy. The plain proxy
+policy is `jdk.http.auth.proxying.disabledSchemes`. It is independent of
+`jdk.http.auth.tunneling.disabledSchemes`.
+
+Custom proxies that implement only `ProxyAuthentication` can still negotiate
+a tunnel through an authenticator. Combining that mode with explicit service
+credentials is rejected before connecting because some Java versions discard
+`Authorization`. Implement `BasicProxyAuthentication` for preemptive Basic.
+
 === Other proxy types
 
 Java uses the process-wide authenticator for SOCKS (Socket Secure).
@@ -594,6 +628,12 @@ them per connection. SOCKS proxies without embedded credentials still work.
 Run `./gradlew :lib:test --tests '*AuthenticatedProxyISpec'` with Java 17
 or newer to launch Gradle. Add `-Pvariant=g3` or `-Pvariant=g4` to run the
 tests on Java 8. The default variant runs them on Java 17.
+
+Run `./gradlew :lib:check -Pvariant=g3` for the full proxy suite, replacing
+`g3` with the desired variant. `ModernTransportISpec` runs on Java 11 for
+Groovy 3, 4 and 5, and Java 17 for Groovy 6. It verifies the headers at both
+ends, counts tunnel attempts and service calls, and covers authentication
+failures, redirects and a lost upload response.
 
 The tests use local Jetty and WireMock servers and a temporary certificate.
 Each scenario runs its client in a fresh Java process to isolate the

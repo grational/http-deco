@@ -5,12 +5,16 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.util.Properties;
 
-/** Opt in to Basic authentication on the first plain HTTP upload to this proxy. */
+/** Allow a transport to send Basic on the first upload or CONNECT to this proxy. */
 public interface BasicProxyAuthentication extends ProxyAuthentication {
 	String basicAuthorization();
 
 	static boolean allowed() {
-		String key = "jdk.http.auth.proxying.disabledSchemes";
+		return allowed(false);
+	}
+
+	static boolean allowed(boolean tunnel) {
+		String key = tunnel ? "jdk.http.auth.tunneling.disabledSchemes" : "jdk.http.auth.proxying.disabledSchemes";
 		String disabled = System.getProperty(key);
 		if (disabled == null) {
 			String dir = "1.8".equals(System.getProperty("java.specification.version")) ? "lib" : "conf";

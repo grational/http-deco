@@ -2,6 +2,7 @@ package it.grational.test;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.Function;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -52,8 +53,14 @@ public final class AuthenticatedProxy extends ConnectHandler implements AutoClos
 			throws IOException, ServletException {
 		String credentials = request.getHeader("Proxy-Authorization");
 		String method = request.getMethod();
-		if ("CONNECT".equals(method) && request.getHeader("Authorization") != null)
+		if ("CONNECT".equals(method) && request.getHeader("Authorization") != null) {
+			attempts.add("CONNECT leaked origin credentials");
 			throw new ServletException("Origin credentials on CONNECT");
+		}
+		if (Collections.list(request.getHeaders("Proxy-Authorization")).size() > 1) {
+			attempts.add(method + " duplicate proxy credentials");
+			throw new ServletException("Duplicate proxy credentials");
+		}
 		if (!expected.apply(request.getRequestURI()).equals(credentials)) {
 			attempts.add(method + (credentials == null ? " challenge" : " rejected"));
 			base.setHandled(true);

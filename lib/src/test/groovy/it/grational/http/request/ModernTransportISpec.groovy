@@ -3,8 +3,11 @@ package it.grational.http.request
 import com.github.tomakehurst.wiremock.WireMockServer
 import com.github.tomakehurst.wiremock.client.BasicCredentials
 import it.grational.proxy.HttpAuthProxy
+import it.grational.proxy.HttpProxy
+import it.grational.proxy.ProxyAuthentication
 import it.grational.test.AuthenticatedProxy
 import spock.lang.Specification
+import spock.lang.Shared
 import spock.lang.TempDir
 import static java.util.concurrent.TimeUnit.SECONDS
 import static com.github.tomakehurst.wiremock.client.WireMock.*
@@ -106,10 +109,15 @@ class ModernTransportISpec extends Specification {
 			server.verify(1, postRequestedFor(urlEqualTo('/order')))
 	}
 
-	def 'an authenticated tunnel never silently drops origin authentication'() {
+	private static class ChallengeProxy extends HttpProxy implements ProxyAuthentication {
+		ChallengeProxy(int port) { super([host: '127.0.0.1', port: port]) }
+		Authenticator authenticator() { throw new AssertionError('No challenge expected') }
+	}
+
+	def 'a challenge-only proxy cannot silently drop origin authentication'() {
 		given:
 			def proxy = new AuthenticatedProxy(server.port(), -1, 'not used')
-			def route = new HttpAuthProxy(host: '127.0.0.1', port: proxy.port(), username: 'proxy', password: 'pass')
+			def route = new ChallengeProxy(proxy.port())
 			def upload = new Patch(url: 'https://127.0.0.1/order', proxy: route, body: data)
 		when:
 			upload.withBasicAuth('origin', 'pass').connect()
@@ -133,31 +141,73 @@ class ModernTransportISpec extends Specification {
 			server.verify(1, patchRequestedFor(urlEqualTo('/destination')).withRequestBody(binaryEqualTo(data)))
 	}
 
-	@TempDir File directory
+	@Shared @TempDir File directory
+	@Shared File store
 
-	def 'PATCH authenticates the proxy before sending any bytes through the encrypted tunnel'() {
+	def setupSpec() {
+		store = new File(directory, 'origin.p12')
+		AuthenticatedProxyISpec.createCertificate(store)
+	}
+
+	def 'HTTPS isolates proxy and origin credentials without implicit replay (#mode)'() {
 		given:
-			def store = new File(directory, 'origin.p12')
-			AuthenticatedProxyISpec.createCertificate(store)
 			def origin = new WireMockServer(options().bindAddress('127.0.0.1').dynamicPort()
 				.dynamicHttpsPort().keystorePath(store.path).keystoreType('PKCS12')
 				.keystorePassword('password').keyManagerPassword('password'))
 			origin.start()
-			origin.stubFor(patch(urlEqualTo('/private')).willReturn(ok('from origin')))
+			def replies = [
+				denied: aResponse().withStatus(401).withHeader('WWW-Authenticate', 'Basic realm="origin"'),
+				busy: aResponse().withStatus(503),
+				lost: aResponse().withFault(EMPTY_RESPONSE),
+				redirect: aResponse().withStatus(303).withHeader('Location', '/result'),
+				preserve: aResponse().withStatus(307).withHeader('Location', '/result')
+			]
+			origin.stubFor(any(urlEqualTo('/private')).willReturn(replies[mode] ?: ok('from origin')))
+			origin.stubFor(get('/result').willReturn(ok('from origin')))
 			def expected = 'Basic ' + 'proxy-user:proxy-pass'.bytes.encodeBase64()
-			def proxy = new AuthenticatedProxy(origin.port(), origin.httpsPort(), expected)
+			def proxy = new AuthenticatedProxy(origin.port(), origin.httpsPort(), mode == 'rejected' ? 'different' : expected)
 			def address = "https://127.0.0.1:${origin.httpsPort()}/private"
 		when:
-			def child = AuthenticatedProxyISpec.probe(proxy.port(), address, store, 'patch-proxy')
+			def child = AuthenticatedProxyISpec.probe(proxy.port(), address, store, 'modern-' + mode)
 		then:
 			child.waitFor(20, SECONDS)
 			child.exitValue() == 0
-			proxy.attempts == ['CONNECT challenge', 'CONNECT accepted']
-			origin.verify(1, patchRequestedFor(urlEqualTo('/private'))
-				.withRequestBody(binaryEqualTo([0, -1, 42] as byte[])).withHeader('Proxy-Authorization', absent()))
+			proxy.attempts == attempts
+			origin.allServeEvents.size() == deliveries
+			if (deliveries) {
+				def auth = mode == 'bearer' ? 'Bearer origin-token' : 'Basic ' + 'origin-user:origin-pass'.bytes.encodeBase64()
+				def sent = mode == 'post' ? postRequestedFor(urlEqualTo('/private')) : patchRequestedFor(urlEqualTo('/private'))
+				origin.verify(1, sent.withRequestBody(binaryEqualTo([0, -1, 42] as byte[])))
+				if (mode == 'redirect') origin.verify(1, getRequestedFor(urlEqualTo('/result')))
+				origin.allServeEvents.each { event ->
+					def headers = event.request.headers
+					assert !headers.getHeader('Proxy-Authorization').isPresent()
+					def authorization = headers.getHeader('Authorization')
+					if (mode == 'proxy')
+						assert !authorization.isPresent()
+					else
+						assert authorization.values() == [auth]
+				}
+			}
 		cleanup:
 			child?.destroyForcibly()
 			proxy?.close()
 			origin?.stop()
+		where:
+			mode          | attempts                                 | deliveries
+			'proxy'       | ['CONNECT accepted']                     | 1
+			'basic'       | ['CONNECT accepted']                     | 1
+			'bearer'      | ['CONNECT accepted']                     | 1
+			'post'        | ['CONNECT accepted']                     | 1
+			'environment' | ['CONNECT accepted']                     | 1
+			'blocked'     | ['CONNECT challenge']                    | 0
+			'rejected'    | ['CONNECT rejected']                     | 0
+			'denied'      | ['CONNECT accepted']                     | 1
+			'busy'        | ['CONNECT accepted']                     | 1
+			'lost'        | ['CONNECT accepted']                     | 1
+			'preserve'    | ['CONNECT accepted']                     | 1
+			'redirect'    | ['CONNECT accepted', 'CONNECT accepted'] | 2
+			'direct'      | []                                       | 1
+			'excluded'    | []                                       | 1
 	}
 }

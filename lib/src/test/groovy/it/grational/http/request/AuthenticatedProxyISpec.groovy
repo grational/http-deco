@@ -152,13 +152,14 @@ class AuthenticatedProxyISpec extends Specification {
 		if (store?.exists())
 			command.addAll(['-Djavax.net.ssl.trustStore=' + store.path,
 				'-Djavax.net.ssl.trustStoreType=PKCS12', '-Djavax.net.ssl.trustStorePassword=password'])
-		String route = mode.replaceFirst('^(post|patch)-', '')
-		if (route == 'disabled')
+		String route = mode.replaceFirst('^(post|modern)-', '')
+		// The cleartext and tunnel policies are independent.
+		if (route == 'disabled' || mode == 'modern-basic')
 			command.add('-Djdk.http.auth.proxying.disabledSchemes=Digest, bAsIc')
-		if (route in ['proxy', 'environment'] && store?.exists())
-			command.add('-Djdk.http.auth.tunneling.disabledSchemes=')
 		if (route == 'blocked')
 			command.add('-Djdk.http.auth.tunneling.disabledSchemes=Basic')
+		else if (store?.exists() && (mode.startsWith('modern-') || route in ['proxy', 'environment']))
+			command.add('-Djdk.http.auth.tunneling.disabledSchemes=')
 		command.addAll(['-cp', classpath, ProxyProbe.name, port.toString(), url, mode])
 		def builder = new ProcessBuilder(command).inheritIO()
 		if (route in ['environment', 'concurrent', 'excluded']) {
