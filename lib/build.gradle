@@ -87,6 +87,7 @@ jar {
 def packaged = sourceSets.test.output + files(tasks.jar) + configurations.testRuntimeClasspath
 test {
 	classpath = packaged
+	exclude '**/WithoutRedisISpec*'
 	if (selected.java == 8)
 		exclude '**/ModernTransportISpec*'
 }
@@ -97,10 +98,17 @@ if (selected.java == 8) {
 		javaLauncher = javaToolchains.launcherFor {
 			languageVersion = JavaLanguageVersion.of(11)
 		}
-		include '**/ModernTransportISpec*', '**/PatchISpec*'
+		include '**/ModernTransportISpec*', '**/PatchISpec*', '**/CertificateTrustISpec*'
 	}
 	check.dependsOn modernTest
 }
+
+def withoutRedis = tasks.register('testWithoutRedis', Test) {
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = packaged.filter { !it.name.startsWith('jedis-') }
+	include '**/WithoutRedisISpec*'
+}
+check.dependsOn withoutRedis
 
 // Publishing still requires every test to pass, including the versioned transport.
 tasks.withType(AbstractPublishToMaven).configureEach {
