@@ -7,10 +7,7 @@ import it.grational.http.response.HttpResponse
 import it.grational.http.header.Authorization
 import it.grational.url.UserInfo
 import it.grational.proxy.BasicProxyAuthentication
-import it.grational.proxy.NoProxy
 import it.grational.proxy.ProxyAuthentication
-import it.grational.proxy.EnvVar
-import it.grational.proxy.EnvProxy
 import it.grational.http.shared.Constants
 
 import javax.net.ssl.HostnameVerifier
@@ -68,16 +65,38 @@ abstract class StandardRequest implements HttpRequest, Cloneable {
 		return method in ['GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS', 'TRACE']
 	}
 
-	@Override
-	HttpResponse connect() {
+	PreparedRequest prepare() {
 		byte[] content = bodyBytes()
 		if (content == null && method in ['POST', 'PUT'])
 			content = new byte[0]
 
-		HttpURLConnection connection = openConnection(content != null)
+		Map options = new LinkedHashMap(parameters)
+		Map headers = new TreeMap(String.CASE_INSENSITIVE_ORDER)
+		headers.putAll(options.remove('headers') ?: [:])
+		Map cookies = options.remove('cookies')
+		if (cookies)
+			headers.Cookie = assembleCookies(cookies)
+		URL target = url
+		if (url.userInfo) {
+			headers.putAll(addBasicAuth(url.userInfo))
+			target = new URL(url.protocol, url.host, url.port, url.file)
+		}
+		appendContentTypeCharset(headers)
+		return new PreparedRequest(method, target, headers, content, options, proxy)
+	}
+
+	@Override
+	HttpResponse connect() {
+		send(prepare())
+	}
+
+	protected HttpResponse send(PreparedRequest request) {
+		byte[] content = request.body()
+		Map parameters = request.options()
+		HttpURLConnection connection = openConnection(request, content != null)
 		if (parameters.insecure && connection instanceof HttpsURLConnection)
 			insecure(connection)
-		connection.requestMethod = method
+		connection.requestMethod = request.method()
 		if (parameters.connectTimeout)
 			connection.connectTimeout = parameters.connectTimeout
 		if (parameters.readTimeout)
@@ -89,13 +108,7 @@ abstract class StandardRequest implements HttpRequest, Cloneable {
 		if (parameters.containsKey('followRedirects'))
 			connection.instanceFollowRedirects = parameters.followRedirects
 
-		Map headers = new LinkedHashMap(parameters.headers ?: [:])
-		if (url.userInfo)
-			headers.putAll(addBasicAuth(url.userInfo))
-		appendContentTypeCharset(headers)
-		headers.each { key, value -> connection.setRequestProperty(key, value) }
-		if (parameters.cookies)
-			connection.setRequestProperty('Cookie', assembleCookies(parameters.cookies))
+		request.headers().each { key, value -> connection.setRequestProperty(key, value) }
 
 		if (content != null) {
 			// A buffered POST can be replayed by Java after a lost response.
@@ -154,8 +167,9 @@ abstract class StandardRequest implements HttpRequest, Cloneable {
 			headers[key] += "; charset=${charset.name().toLowerCase(Locale.ROOT)}"
 	}
 
-	private HttpURLConnection openConnection(boolean streaming) {
-		Proxy route = proxyFromEnvironment()
+	private static HttpURLConnection openConnection(PreparedRequest request, boolean streaming) {
+		Proxy route = request.proxy()
+		URL url = request.url()
 		HttpURLConnection connection = url.openConnection(route)
 		if (!(route instanceof ProxyAuthentication))
 			return connection
@@ -175,21 +189,6 @@ abstract class StandardRequest implements HttpRequest, Cloneable {
 		if (plainUpload && BasicProxyAuthentication.allowed())
 			connection.setRequestProperty('Proxy-Authorization', route.basicAuthorization())
 		return connection
-	}
-
-	private Proxy proxyFromEnvironment() {
-		Proxy result
-
-		if (this.proxy)
-			result = this.proxy
-		else if ( new NoProxy().exclude(this.url) )
-			result = Proxy.NO_PROXY
-		else
-			result = new EnvProxy (
-				EnvVar.byURL(this.url).value(),
-			).proxy()
-
-		return result
 	}
 
 	private static void insecure(HttpsURLConnection connection) {
