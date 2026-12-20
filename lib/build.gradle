@@ -67,7 +67,43 @@ tasks.withType(Test).configureEach {
 		jvmArgs('--add-opens=java.base/java.util=ALL-UNNAMED')
 }
 
+// The public entry point loads on Java 8. Only the versioned implementation links java.net.http.
+def modernJava = Math.max(11, selected.java as int)
+def modernClasses = tasks.register('compileHttpClient', JavaCompile) {
+	source = fileTree('src/java11/java') { include '**/*.java' }
+	classpath = sourceSets.main.output + configurations.compileClasspath
+	options.release = modernJava
+	destinationDirectory = layout.buildDirectory.dir('classes/httpClient')
+}
+
 jar {
+	manifest.attributes('Multi-Release': 'true')
+	into("META-INF/versions/${modernJava}") {
+		from modernClasses.flatMap { it.destinationDirectory }
+	}
+}
+
+// Test the actual archive, including Java's choice of transport implementation.
+def packaged = sourceSets.test.output + files(tasks.jar) + configurations.testRuntimeClasspath
+test {
+	classpath = packaged
+	if (selected.java == 8)
+		exclude '**/ModernTransportISpec*'
+}
+if (selected.java == 8) {
+	def modernTest = tasks.register('testHttpClient', Test) {
+		testClassesDirs = sourceSets.test.output.classesDirs
+		classpath = packaged
+		javaLauncher = javaToolchains.launcherFor {
+			languageVersion = JavaLanguageVersion.of(11)
+		}
+		include '**/ModernTransportISpec*', '**/PatchISpec*'
+	}
+	check.dependsOn modernTest
+}
+
+// Publishing still requires every test to pass, including the versioned transport.
+tasks.withType(AbstractPublishToMaven).configureEach {
 	dependsOn 'check'
 }
 

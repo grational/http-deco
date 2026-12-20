@@ -57,7 +57,7 @@ abstract class StandardRequest implements Preparable, Cloneable {
 	PreparedRequest prepare() {
 		if (prepared != null) return prepared
 		byte[] content = bodyBytes()
-		if (content == null && method in ['POST', 'PUT'])
+		if (content == null && method in ['POST', 'PUT', 'PATCH'])
 			content = new byte[0]
 
 		Map options = new LinkedHashMap(parameters)
@@ -78,9 +78,11 @@ abstract class StandardRequest implements Preparable, Cloneable {
 	@Override
 	HttpResponse connect() {
 		PreparedRequest request = prepare().forSending()
-		Transport transport = request.options().transport ?: new UrlConnectionTransport()
+		Transport transport = request.options().transport ?: defaultTransport()
 		return transport.send(request)
 	}
+
+	protected Transport defaultTransport() { new UrlConnectionTransport() }
 
 	/** Keep a snapshot for signing and for subsequent attempts. */
 	protected void assignBody(Map params) {
