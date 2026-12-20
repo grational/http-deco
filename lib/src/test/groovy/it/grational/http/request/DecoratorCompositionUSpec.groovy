@@ -89,4 +89,62 @@ class DecoratorCompositionUSpec extends Specification {
 			server.verify(1, getRequestedFor(urlEqualTo('/result')))
 			CachedResponse.decode(stored).text() == 'done'
 	}
+
+	def 'signing #order wraps the actual attempt and the new resource after a 303'() {
+		given:
+			server.stubFor(post('/order').inScenario('signed retry').whenScenarioStateIs(STARTED)
+				.willReturn(aResponse().withStatus(503)).willSetStateTo('ready'))
+			server.stubFor(post('/order').inScenario('signed retry').whenScenarioStateIs('ready')
+				.willReturn(aResponse().withStatus(303).withHeader('Location', '/result')))
+			server.stubFor(get('/result').willReturn(ok('done').withHeader('X-Result', '42')))
+			def upload = new JsonPost(url: target, map: [id: 42], proxy: Proxy.NO_PROXY)
+			String stored
+			def storage = Mock(CacheContainer) {
+				valid(_) >> { stored != null }
+				write(_) >> { String value -> stored = value }
+				content() >> { stored }
+			}
+			def sign = { req -> new AwsSignV4(req, 's3', 'eu-west-1', 'key', 'secret', '', null, '20240101T000000Z') }
+			def retry = { req -> new Retry(req, new FullRetry(), 2, { n, max -> }) }
+			def cache = { req -> new Cache(req, storage, Duration.ofMinutes(1)) }
+			def redirect = { req -> new Redirections(req) }
+			def wrap = [S: sign, R: retry, C: cache, D: redirect]
+			def operation = order.toList().inject(upload) { request, decorator -> wrap[decorator](request) }
+
+		when:
+			def response = operation.connect()
+			def hit = operation.connect()
+		then:
+			response.text() == 'done'
+			hit.header('x-result') == '42'
+			server.verify(2, postRequestedFor(urlEqualTo('/order'))
+				.withHeader('Authorization', containing('SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date')))
+			server.verify(1, getRequestedFor(urlEqualTo('/result'))
+				.withHeader('Content-Type', absent())
+				.withHeader('X-Amz-Content-Sha256', equalTo(new byte[0].digest('SHA-256')))
+				.withHeader('Authorization', containing('SignedHeaders=host;x-amz-content-sha256;x-amz-date')))
+			upload.prepare().headers().keySet() == ['Content-Type'] as Set
+			upload.prepare().method() == 'POST'
+			upload.prepare().url().path == '/order'
+		where:
+			order << ['SRDC', 'RDCS', 'DRSC', 'CSDR', 'RCDS', 'DSCR']
+	}
+
+	def 'a signed redirect cannot send credentials to a second origin, signer outside = #outside'() {
+		given:
+			def other = new WireMockServer(options().bindAddress('127.0.0.1').dynamicPort())
+			other.start()
+			server.stubFor(get('/order').willReturn(aResponse().withStatus(302)
+				.withHeader('Location', other.baseUrl() + '/elsewhere')))
+			def request = new Get(url: target, proxy: Proxy.NO_PROXY)
+			def sign = { req -> new AwsSignV4(req, 's3', 'eu-west-1', 'key', 'secret') }
+			def operation = outside ? sign(new Redirections(request)) : new Redirections(sign(request))
+		expect:
+			operation.connect().code() == 302
+			other.allServeEvents.empty
+		cleanup:
+			other.stop()
+		where:
+			outside << [true, false]
+	}
 }

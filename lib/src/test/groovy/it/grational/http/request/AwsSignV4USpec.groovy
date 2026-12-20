@@ -216,8 +216,8 @@ class AwsSignV4USpec extends Specification {
 		}
 
 		@Override
-		HttpResponse connect() {
-			def content = parameters.headers.Authorization.getBytes('UTF-8')
+		protected HttpResponse send(PreparedRequest request) {
+			def content = request.headers().Authorization.getBytes('UTF-8')
 			new HttpResponse.CustomResponse(200, new ByteArrayInputStream(content))
 		}
 	}

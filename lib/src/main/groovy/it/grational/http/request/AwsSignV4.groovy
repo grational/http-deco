@@ -14,13 +14,13 @@ import static java.nio.charset.StandardCharsets.*
 
 class AwsSignV4 extends FunctionalRequest {
 
-	private String service
-	private String region
-	private String accessKeyId
-	private String secretAccessKey
-	private String sessionToken
-	private String iso8601Date
-	private String iso8601Timestamp
+	private final String service
+	private final String region
+	private final String accessKeyId
+	private final String secretAccessKey
+	private final String sessionToken
+	private final String iso8601Date
+	private final String iso8601Timestamp
 
 	private static final Pattern ENCODED_CHARACTERS_PATTERN = ~/[+*]|%7E|%2F/
 	private static final String DIGEST_ALGORITHM = 'SHA-256'
@@ -37,7 +37,7 @@ class AwsSignV4 extends FunctionalRequest {
 			System.getenv('AWS_SECRET_ACCESS_KEY'),
 			System.getenv('AWS_SESSION_TOKEN'),
 			null,
-			iso8601Timestamp()
+			null
 		)
 	}
 
@@ -73,7 +73,7 @@ class AwsSignV4 extends FunctionalRequest {
 			secr,
 			System.getenv('AWS_SESSION_TOKEN'),
 			null,
-			iso8601Timestamp()
+			null
 		)
 	}
 
@@ -93,93 +93,71 @@ class AwsSignV4 extends FunctionalRequest {
 		this.accessKeyId = acc ?: { throw new IllegalArgumentException("[${this.class.simpleName}] access key id parameter must be valid") }()
 		this.secretAccessKey = secr ?: { throw new IllegalArgumentException("[${this.class.simpleName}] secret access key parameter must be valid") }()
 		this.sessionToken = sess
-		this.iso8601Date = date ?: timestamp.take(8)
+		this.iso8601Date = date
 		this.iso8601Timestamp = timestamp
 	}
 
 	@Override
-	public HttpResponse connect() {
-		byte[] payload = origin.bodyBytes()
-		String payloadHash = (payload != null ? payload : new byte[0]).digest(DIGEST_ALGORITHM)
-		enrichHeaders(payloadHash)
-		origin.withHeader (
-			'Authorization',
-			String.join(' ',
-				HMAC_ALGORITHM,
-				String.join(', ',
-					"Credential=${accessKeyId}/${iso8601Date}/${region}/${service}/${AWS4_REQUEST}",
-					"SignedHeaders=${signedHeaders()}",
-					"Signature=${signature(payloadHash)}"
-				)
-			)
-		).connect()
+	PreparedRequest prepare() {
+		PreparedRequest request = super.prepare()
+		if (request == null)
+			throw new IllegalArgumentException('Signing requires a preparable request')
+		return request.signedBy(this.&sign)
 	}
 
-	private void enrichHeaders(String payloadHash) {
+	@Override
+	HttpRequest withPrepared(PreparedRequest request) {
+		// The signer already travels with the message, including on subsequent hops.
+		return origin.withPrepared(request)
+	}
+
+	@Override
+	HttpResponse connect() {
+		return withPrepared(prepare()).connect()
+	}
+
+	private Map sign(PreparedRequest request) {
+		byte[] payload = request.body()
+		String hash = (payload != null ? payload : new byte[0]).digest(DIGEST_ALGORITHM)
+		URL url = request.url()
 		Map headers = new TreeMap(String.CASE_INSENSITIVE_ORDER)
-		headers.putAll(origin.parameters.headers ?: [:])
-		origin.appendContentTypeCharset(headers)
-		URL url = origin.url
-		String host = url.port < 0 || url.port == url.defaultPort ? url.host : "${url.host}:${url.port}"
-		headers.putIfAbsent('Host', host)
-		headers.putIfAbsent('X-Amz-Date', iso8601Timestamp)
+		headers.putAll(request.headers())
+		headers.Host = url.port < 0 || url.port == url.defaultPort ? url.host : "${url.host}:${url.port}"
+		headers.putIfAbsent('X-Amz-Date', iso8601Timestamp ?: iso8601Timestamp())
 		if (service == AWS_S3_SERVICE)
-			headers['X-Amz-Content-Sha256'] = payloadHash
+			headers['X-Amz-Content-Sha256'] = hash
 		if (sessionToken)
 			headers.putIfAbsent('X-Amz-Security-Token', sessionToken)
-		origin.withParameter('headers', headers)
+
+		String timestamp = headers['X-Amz-Date']
+		String date = iso8601Date ?: timestamp.take(8)
+		String scope = String.join('/', date, region, service, AWS4_REQUEST)
+		Map selected = headers.collectEntries { k, v -> [(k.toLowerCase(Locale.ROOT)): v] }
+			.findAll { k, v -> k ==~ /authority|content-type|host|x-amz-.*/ }.sort()
+		if (selected.containsKey('authority')) selected.remove('host')
+		String names = selected.keySet().join(';')
+		String canonical = String.join('\n', request.method(), awsUrlEncode(url.path ?: '/', true),
+			encodedSortedQueryString(url),
+			selected.collect { k, v -> "${k}:${v.toString().trim().replaceAll(/ +/, ' ')}\n" }.join(),
+			names, hash)
+		String toSign = String.join('\n', HMAC_ALGORITHM, timestamp, scope,
+			canonical.getBytes(UTF_8).digest(DIGEST_ALGORITHM))
+		headers.Authorization = "${HMAC_ALGORITHM} Credential=${accessKeyId}/${scope}, " +
+			"SignedHeaders=${names}, Signature=${signature(date, toSign)}"
+		return headers
 	}
 
-	private String signature(String payloadHash) {
-		String seed = "AWS4${secretAccessKey}"
-		byte[] dateKey = hmac(seed, iso8601Date)
-		byte[] dateRegionKey = hmac(dateKey, region)
-		byte[] dateRegionServiceKey = hmac(dateRegionKey, service)
-		byte[] signingKey = hmac(dateRegionServiceKey, AWS4_REQUEST)
-		return hmac(signingKey, stringToSign(payloadHash)).encodeHex()
+	private String signature(String date, String toSign) {
+		byte[] dateKey = hmac("AWS4${secretAccessKey}".getBytes(UTF_8), date)
+		byte[] regionKey = hmac(dateKey, region)
+		byte[] signingKey = hmac(hmac(regionKey, service), AWS4_REQUEST)
+		return hmac(signingKey, toSign).encodeHex().toString()
 	}
 
-	private byte[] hmac (
-		String key,
-		String data
-	) {
-		this.hmac (
-			key.getBytes(UTF_8),
-			data.getBytes(UTF_8)
-		)
-	}
-
-	private byte[] hmac (
-		byte[] key,
-		String data
-	) {
-		this.hmac (
-			key,
-			data.getBytes(UTF_8)
-		)
-	}
-
-	private byte[] hmac (
-		byte[] key,
-		byte[] data,
-		String algorithm = 'HmacSHA256'
-	) {
-		Mac mac = Mac.getInstance(algorithm)
-		SecretKeySpec secretKeySpec = new SecretKeySpec (
-			key,
-			algorithm
-		)
-		mac.init(secretKeySpec)
-		mac.doFinal(data)
-	}
-
-	private String stringToSign(String payloadHash) {
-		String.join('\n',
-			HMAC_ALGORITHM,
-			iso8601Timestamp,
-			String.join('/', iso8601Date, region, service, AWS4_REQUEST),
-			canonicalRequest(payloadHash).getBytes(UTF_8).digest(DIGEST_ALGORITHM)
-		)
+	private static byte[] hmac(byte[] key, String data) {
+		Mac mac = Mac.getInstance('HmacSHA256')
+		mac.init(new SecretKeySpec(key, 'HmacSHA256'))
+		return mac.doFinal(data.getBytes(UTF_8))
 	}
 
 	private static String iso8601Timestamp() {
@@ -189,67 +167,14 @@ class AwsSignV4 extends FunctionalRequest {
 			.format(Instant.now())
 	}
 
-	private String canonicalRequest(String payloadHash) {
-		String.join('\n',
-			origin.method,
-			awsUrlEncode(origin.url.path ?: '/', true),
-			encodedSortedQueryString(),
-			sortedCanonicalHeaders(),
-			signedHeaders(),
-			payloadHash
-		)
-	}
-
-	private String encodedSortedQueryString() {
-		this.encodedQueryParams().sort().inject('') { s, k, v ->
-			s += "${s ? '&' : ''}${k}=${v}"
-		}
-	}
-
-	private Map encodedQueryParams() {
-		this.queryParams().collectEntries { k, v ->
-			[ (awsUrlEncode(k)): awsUrlEncode(v) ]
-		}
-	}
-
-	private Map queryParams() {
-		origin.url.query?.split('&')?.collectEntries { String entry ->
-			List split = entry.split('=')
-			String key = split[0]
-			String value = split?[1] ?: ''
-			[ (key): value ]
-		} ?: [:]
-	}
-
-	private String sortedCanonicalHeaders() {
-		filteredLowerCaseHeaders().sort().inject('') { s, h, v ->
-			s += "${h}:${normalizeHeaderValue(v)}\n"
-		}
-	}
-
-	private String normalizeHeaderValue(String v) {
-		v.trim().replaceAll(/ +/, ' ')
-	}
-
-	private String signedHeaders() {
-		filteredLowerCaseHeaders().sort().keySet().collect().inject('') { s, k ->
-			s += "${s ? ';' : ''}${k}"
-		}
-	}
-
-	private Map filteredLowerCaseHeaders() {
-		Map fhs = lowerCaseHeaders().findAll { k, v ->
-			k =~ /authority|content-type|host|x-amz-.*/
-		}
-		if ( fhs.containsKey('authority') )
-			fhs.remove('host')
-		return fhs
-	}
-
-	private Map lowerCaseHeaders() {
-		origin.parameters.headers.collectEntries { k, v ->
-			[ (k.toLowerCase(Locale.ROOT)): v ]
-		}
+	private String encodedSortedQueryString(URL url) {
+		if (!url.query) return ''
+		return url.query.split('&').collect { entry ->
+			String[] pair = entry.split('=', 2)
+			String key = URLDecoder.decode(pair[0].replace('+', '%2B'), 'UTF-8')
+			String value = pair.length == 1 ? '' : URLDecoder.decode(pair[1].replace('+', '%2B'), 'UTF-8')
+			awsUrlEncode(key) + '=' + awsUrlEncode(value)
+		}.sort().join('&')
 	}
 
 	private String awsUrlEncode (

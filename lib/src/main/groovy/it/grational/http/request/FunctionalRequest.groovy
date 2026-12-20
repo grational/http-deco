@@ -6,13 +6,20 @@ package it.grational.http.request
  * The subclasses Cache/Retry/Redirections define what is needed and they
  * are, therefore, instantiable.
  */
-abstract class FunctionalRequest implements HttpRequest, Cloneable {
+abstract class FunctionalRequest implements Preparable, Cloneable {
 
 	protected HttpRequest origin
 
+	@Override
+	PreparedRequest prepare() {
+		return origin instanceof Preparable ? origin.prepare() : null
+	}
+
+	@Override
 	@groovy.transform.CompileStatic
-	protected FunctionalRequest copyForRedirect() {
+	HttpRequest withPrepared(PreparedRequest request) {
 		FunctionalRequest copy = (FunctionalRequest) super.clone()
+		copy.origin = ((Preparable) origin).withPrepared(request)
 		return copy
 	}
 

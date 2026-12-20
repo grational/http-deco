@@ -13,9 +13,10 @@ final class PreparedRequest {
 	private final byte[] content
 	private final Map settings
 	private final Proxy route
+	private final Closure<Map> signer
 
 	@PackageScope
-	PreparedRequest(String method, URL url, Map headers, byte[] body, Map options, Proxy proxy) {
+	PreparedRequest(String method, URL url, Map headers, byte[] body, Map options, Proxy proxy, Closure<Map> signer = null) {
 		verb = method
 		address = url
 		Map copy = new TreeMap(String.CASE_INSENSITIVE_ORDER)
@@ -24,6 +25,7 @@ final class PreparedRequest {
 		content = body == null ? null : Arrays.copyOf(body, body.length)
 		settings = Collections.unmodifiableMap(new LinkedHashMap(options))
 		route = proxy
+		this.signer = signer
 	}
 
 	String method() { verb }
@@ -36,5 +38,46 @@ final class PreparedRequest {
 		if (route != null) return route
 		if (new NoProxy().exclude(address)) return Proxy.NO_PROXY
 		return new EnvProxy(EnvVar.byURL(address).value()).proxy()
+	}
+
+	@PackageScope
+	PreparedRequest signedBy(Closure<Map> operation) {
+		if (signer) throw new IllegalArgumentException('Cannot sign a request twice')
+		return new PreparedRequest(verb, address, fields, content, settings + [followRedirects: false], route, operation)
+	}
+
+	@PackageScope
+	PreparedRequest forSending() {
+		return signer == null ? this :
+			new PreparedRequest(verb, address, signer.call(this), content, settings, route)
+	}
+
+	@PackageScope
+	PreparedRequest manual() {
+		new PreparedRequest(verb, address, fields, content, settings + [followRedirects: false], route, signer)
+	}
+
+	@PackageScope
+	PreparedRequest redirect(URL target, boolean seeOther) {
+		if (!(target.protocol in ['http', 'https']) || target.userInfo ||
+				(address.protocol == 'https' && target.protocol == 'http'))
+			return null
+		Map headers = fields
+		if (!sameOrigin(address, target)) {
+			if (signer || fields.containsKey('X-Amz-Date') || (!seeOther && !(verb in ['GET', 'HEAD'])))
+				return null
+			headers = [:]
+		}
+		if (seeOther)
+			headers = headers.findAll { key, value ->
+				!key.toLowerCase(Locale.ROOT).startsWith('content-') && !key.equalsIgnoreCase('Transfer-Encoding')
+			}
+		return new PreparedRequest(seeOther && verb != 'HEAD' ? 'GET' : verb, target,
+			headers, seeOther ? null : content, settings, route, signer)
+	}
+
+	private static boolean sameOrigin(URL first, URL second) {
+		first.protocol == second.protocol && first.host.equalsIgnoreCase(second.host) &&
+			(first.port < 0 ? first.defaultPort : first.port) == (second.port < 0 ? second.defaultPort : second.port)
 	}
 }

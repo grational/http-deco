@@ -27,8 +27,9 @@ import java.util.regex.Matcher
  * The subclasses Get/Head/Delete/Post/Put define what is needed and they
  * are, therefore, instantiable.
  */
-abstract class StandardRequest implements HttpRequest, Cloneable {
+abstract class StandardRequest implements Preparable, Cloneable {
 
+	private PreparedRequest prepared
 	protected String    method
 	protected URL       url
 	protected Charset   charset = Constants.defaultCharset
@@ -51,21 +52,22 @@ abstract class StandardRequest implements HttpRequest, Cloneable {
 		assignBody(args.payload)
 	}
 
+	@Override
 	@groovy.transform.CompileStatic
-	protected StandardRequest copyForRedirect() {
+	HttpRequest withPrepared(PreparedRequest request) {
 		StandardRequest copy = (StandardRequest) super.clone()
-		copy.parameters = new LinkedHashMap(parameters)
-		copy.parameters.headers = new LinkedHashMap((Map) (parameters.headers ?: [:]))
-		copy.parameters.followRedirects = false
+		copy.prepared = request
 		return copy
 	}
 
 	@Override
 	boolean idempotent() {
-		return method in ['GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS', 'TRACE']
+		return (prepared?.method() ?: method) in ['GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS', 'TRACE']
 	}
 
+	@Override
 	PreparedRequest prepare() {
+		if (prepared != null) return prepared
 		byte[] content = bodyBytes()
 		if (content == null && method in ['POST', 'PUT'])
 			content = new byte[0]
@@ -87,7 +89,7 @@ abstract class StandardRequest implements HttpRequest, Cloneable {
 
 	@Override
 	HttpResponse connect() {
-		send(prepare())
+		send(prepare().forSending())
 	}
 
 	protected HttpResponse send(PreparedRequest request) {
@@ -148,15 +150,6 @@ abstract class StandardRequest implements HttpRequest, Cloneable {
 		if (binaryBody != null)
 			return binaryBody
 		return body ? body.getBytes(charset) : null
-	}
-
-	protected void clearBody() {
-		body = null
-		binaryBody = null
-		parameters.headers = parameters.headers?.findAll { key, value ->
-			!key.toLowerCase(Locale.ROOT).startsWith('content-') &&
-				!key.equalsIgnoreCase('Transfer-Encoding')
-		}
 	}
 
 	protected void appendContentTypeCharset(Map headers = [:]) {
