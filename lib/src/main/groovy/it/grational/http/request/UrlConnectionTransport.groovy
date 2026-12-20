@@ -14,7 +14,7 @@ final class UrlConnectionTransport implements Transport {
 	HttpResponse send(PreparedRequest request) {
 		byte[] content = request.body()
 		Map parameters = request.options()
-		HttpURLConnection connection = openConnection(request, content != null)
+		HttpURLConnection connection = openConnection(request)
 		if (parameters.trust != null) {
 			HttpsURLConnection secure = (HttpsURLConnection) connection
 			secure.setSSLSocketFactory(parameters.trust.context().socketFactory)
@@ -57,26 +57,27 @@ final class UrlConnectionTransport implements Transport {
 		return new Response(code: connection.responseCode, connection: connection)
 	}
 
-	private static HttpURLConnection openConnection(PreparedRequest request, boolean streaming) {
+	private static HttpURLConnection openConnection(PreparedRequest request) {
 		Proxy route = request.proxy()
 		URL url = request.url()
 		HttpURLConnection connection = url.openConnection(route)
 		if (!(route instanceof ProxyAuthentication))
 			return connection
 
-		boolean plainUpload = streaming && url.protocol == 'http' &&
+		boolean plainBasic = url.protocol == 'http' &&
 			route.type() == Proxy.Type.HTTP && route instanceof BasicProxyAuthentication
 
 		if (connection.respondsTo('setAuthenticator', Authenticator)) {
 			// A connection-specific authenticator also isolates Java's credentials cache.
 			connection.setAuthenticator(route.authenticator())
-		} else if (!plainUpload) {
+		} else if (!plainBasic) {
 			// Java 8 only supports a process-wide authenticator for challenges.
 			Authenticator.setDefault(route.authenticator())
 		}
 
-		// A 407 challenge would require replaying the upload. Never put this in origin headers.
-		if (plainUpload && BasicProxyAuthentication.allowed())
+		// HttpsURLConnection builds CONNECT independently. A manually supplied proxy
+		// header could instead reach the service inside the tunnel.
+		if (plainBasic && BasicProxyAuthentication.allowed())
 			connection.setRequestProperty('Proxy-Authorization', route.basicAuthorization())
 		return connection
 	}

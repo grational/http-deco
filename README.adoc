@@ -12,7 +12,7 @@ image::images/logo-2x.png[width=800]
 * GET
 * POST
 * PUT
-* PATCH (Java 11+, unreleased)
+* PATCH (Java 11+)
 * DELETE
 * HEAD
 ```
@@ -22,7 +22,7 @@ image::images/logo-2x.png[width=800]
 ```asciidoc
 * POST with a JSON (JavaScript Object Notation) payload
 * PUT with JSON payload
-* PATCH with JSON payload (Java 11+, unreleased)
+* PATCH with JSON payload (Java 11+)
 * POST of type x-www-form-urlencoded
 ```
 
@@ -55,11 +55,11 @@ your application.
 
 [NOTE]
 ====
-This branch contains unreleased changes. The published 6.0.0 coordinates
-below refer to the previous implementation. To try the request validation,
-binary cache, transport selection, PATCH and certificate policies, build
-this branch locally with `./gradlew :lib:check -Pvariant=g3`, substituting
-the variant from the table. The tested archive is in `lib/build/g3/libs/`.
+The four 6.0.0 artifacts have been rebuilt under their existing version
+numbers. If you already resolved 6.0.0, refresh your local dependency cache.
+For Gradle, run the usual build with `--refresh-dependencies`. Also check
+any internal mirror serving the old binaries. See <<Caching responses>>
+when sharing application cache entries with older clients.
 ====
 
 == Migrating from 5.x to 6.0.0
@@ -80,7 +80,7 @@ For authenticated HTTP proxies see <<Authenticating through a proxy>>.
 | `vX.Y.Z-g3` | 3 | 8 | `g3`
 |===
 
-For example, after the 6.0.0 release a Groovy 3 application can use the following dependency.
+A Groovy 3 application can use the following dependency.
 
 ```groovy
 repositories {
@@ -515,13 +515,18 @@ def response = new Get(
 ).withBasicAuth(System.getenv('SERVICE_USER'), System.getenv('SERVICE_PASSWORD')).connect()
 ```
 
-=== Uploading through a plain HTTP proxy
+Configure proxy credentials on the proxy object or through the proxy
+environment variables. Both built-in transports discard `Proxy-Authorization`
+from caller-supplied headers, regardless of capitalization. Some versions
+of `HttpsURLConnection` would otherwise forward it inside the tunnel to
+the service. `Authorization` remains available for service credentials.
 
-For a plain HTTP destination, POST and PUT through `HttpAuthProxy` send
-Basic credentials to the selected proxy on the first attempt. Waiting for
-a 407 challenge would require sending the upload again. This also applies
-to credentials in `http_proxy`. A direct connection or an exclusion in
-`no_proxy` sends no generated proxy header. Exclusions match the requested
+=== Plain HTTP destinations
+
+For every method, `HttpAuthProxy` sends Basic credentials to the selected
+proxy on the first attempt when enabled. This also applies to credentials in
+`http_proxy`. A direct connection or an exclusion in `no_proxy` sends no
+generated proxy header. Exclusions match the requested
 host or a subdomain, with an optional port. Numeric addresses are matched
 as written, without a reverse lookup. The generated header belongs to the
 connection and is kept out of the request parameters and signature.
@@ -532,10 +537,12 @@ withholds the header. Invalid credentials or a proxy requiring a different
 scheme can return 407. The library does not replay the upload to negotiate.
 For a destination requiring Basic, configure `withBasicAuth` before sending.
 
-These plain uploads leave the default authenticator unchanged even on
-Java 8. A following GET or a tunnel still uses Java's authentication flow.
-Custom proxies can implement `BasicProxyAuthentication` to supply a
-`basicAuthorization()` value for this case.
+Even on Java 8, plain HTTP requests through a Basic proxy leave the
+process-wide authenticator unchanged. Java can still consult an existing
+authenticator or reuse cached credentials. Custom proxies can implement
+`BasicProxyAuthentication` to supply a `basicAuthorization()` value.
+On a cleartext connection the proxy can see service credentials. Only use
+a trusted proxy that consumes its own header before forwarding the request.
 
 === How the runtime handles challenges
 
@@ -543,7 +550,8 @@ Custom proxies can implement `BasicProxyAuthentication` to supply a
 connection through `HttpURLConnection.setAuthenticator`. Two requests can
 use different credentials for the same proxy at the same time. The
 application's default authenticator stays unchanged.
-* **Java 8.** `connect()` installs the authenticator through
+* **Java 8.** For an authenticated HTTPS tunnel or a proxy that only
+supports challenges, `connect()` installs the authenticator through
 `Authenticator.setDefault`. This replaces any application authenticator
 for the whole process, including other libraries. It remains installed
 after the request, even on failure. Constructing a proxy or a request
@@ -639,7 +647,8 @@ The tests use local Jetty and WireMock servers and a temporary certificate.
 Each scenario runs its client in a fresh Java process to isolate the
 default authenticator and tunnel policy. Two requests in the same process
 must overlap at the proxy. The tests exercise separate credentials for
-plain POST uploads on every runtime and for GET on Java 9 and later.
+plain POST uploads and GET requests on every supported runtime. The tests
+also supply a stale proxy header on direct, excluded and tunneled routes.
 They count proxy exchanges and origin requests separately, verify the
 binary payload and check that the origin never sees proxy credentials.
 

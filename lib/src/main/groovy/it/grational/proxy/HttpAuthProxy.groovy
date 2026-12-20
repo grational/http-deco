@@ -4,7 +4,7 @@ import groovy.transform.CompileStatic
 
 /**
  * Java 9+ authenticates each connection independently. On Java 8, proxy
- * challenges require a process-wide authenticator. Plain HTTP uploads send
+ * tunnels require a process-wide authenticator. Plain HTTP requests send
  * Basic directly, but Java 8 can still reuse cached credentials from other
  * requests. Keep one stable proxy identity per Java 8 process.
  */

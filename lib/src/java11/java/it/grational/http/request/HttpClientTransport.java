@@ -46,8 +46,7 @@ public final class HttpClientTransport implements Transport {
 			.method(request.method(), body == null ? BodyPublishers.noBody() : BodyPublishers.ofByteArray(body));
 		request.headers().forEach((name, value) -> {
 			// The client derives Host and framing from the destination and actual bytes.
-			if (!name.equalsIgnoreCase("Host") && !name.equalsIgnoreCase("Content-Length")
-					&& !name.equalsIgnoreCase("Proxy-Authorization"))
+			if (!name.equalsIgnoreCase("Host") && !name.equalsIgnoreCase("Content-Length"))
 				message.header(name, value);
 		});
 		boolean tunnel = "https".equals(request.url().getProtocol());

@@ -21,6 +21,8 @@ final class PreparedRequest {
 		address = url
 		Map copy = new TreeMap(String.CASE_INSENSITIVE_ORDER)
 		headers.each { key, value -> copy[key.toString()] = value.toString() }
+		// Only the selected transport may attach credentials to its proxy hop.
+		copy.remove('Proxy-Authorization')
 		fields = Collections.unmodifiableMap(copy)
 		content = body == null ? null : Arrays.copyOf(body, body.length)
 		settings = Collections.unmodifiableMap(new LinkedHashMap(options))

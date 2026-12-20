@@ -1,6 +1,9 @@
 package it.grational.test
 
 import it.grational.http.request.Get
+import it.grational.http.request.Head
+import it.grational.http.request.Delete
+import it.grational.http.request.Put
 import it.grational.http.request.Post
 import it.grational.http.request.Patch
 import it.grational.http.request.HttpClientTransport
@@ -40,11 +43,10 @@ class ProxyProbe {
 
 		boolean modern = mode.startsWith('modern-')
 		if (modern) mode = mode.substring(7)
-		boolean upload = mode.startsWith('post-')
-		if (upload)
-			mode = mode.substring(5)
+		String verb = mode.contains('-') ? mode.substring(0, mode.indexOf('-')) : 'get'
+		mode = mode.substring(mode.indexOf('-') + 1)
 		if (mode == 'concurrent') {
-			concurrent(url, proxy, upload)
+			concurrent(url, proxy, verb)
 		} else {
 			Proxy route = mode == 'direct' ? Proxy.NO_PROXY : proxy
 			if (mode in ['environment', 'excluded'])
@@ -52,10 +54,8 @@ class ProxyProbe {
 			try {
 				if (modern)
 					sendThroughTunnel(url, route, mode)
-				else if (upload)
-					send(url, route, mode)
 				else
-					fetch(url, route)
+					send(verb, url, route, mode)
 				assert modern || mode != 'blocked'
 			} catch (IOException ex) {
 				assert !modern && mode == 'blocked'
@@ -67,7 +67,7 @@ class ProxyProbe {
 		assert System.getProperty(plainPolicy) == plainInitial
 		if (System.getProperty('java.specification.version') != '1.8') {
 			assert Authenticator.getDefault().is(application)
-		} else if (mode == 'direct' || (upload && url.startsWith('http:') && mode != 'redirect')) {
+		} else if (url.startsWith('http:') || mode in ['direct', 'excluded']) {
 			assert user(port, PROXY) == 'application'
 		} else {
 			assert user(port, PROXY) == 'proxy-user'
@@ -83,14 +83,11 @@ class ProxyProbe {
 		)?.userName
 	}
 
-	private static void concurrent(String url, Proxy proxy, boolean upload) {
+	private static void concurrent(String url, Proxy proxy, String verb) {
 		def pool = Executors.newFixedThreadPool(2)
 		try {
 			def call = { String path, Proxy route ->
-				if (upload)
-					send(url + path, route, 'concurrent')
-				else
-					fetch(url + path, route)
+				send(verb, url + path, route, 'concurrent')
 			}
 			def first = pool.submit({ call('/first', proxy) } as Callable)
 			def second = pool.submit({ call('/second', null) } as Callable)
@@ -129,27 +126,23 @@ class ProxyProbe {
 		assert upload.prepare().headers() == before
 	}
 
-	private static void send(String url, Proxy proxy, String mode) {
-		def upload = new Post(
-			url: new URI(url).toURL(), proxy: proxy, body: [0, -1, 42] as byte[],
-			connectTimeout: 5000, readTimeout: 10000
-		).withBasicAuth('origin-user', 'origin-pass')
-		def response = new Redirections(new Retry(upload)).connect()
-		assert !upload.toString().contains('Proxy-Authorization')
+	private static void send(String verb, String url, Proxy proxy, String mode) {
+		def params = [url: new URI(url).toURL(), proxy: proxy, connectTimeout: 5000, readTimeout: 10000]
+		if (verb in ['post', 'put'])
+			params.body = [0, -1, 42] as byte[]
+		def type = [get: Get, post: Post, head: Head, put: Put, delete: Delete][verb]
+		def request = type.newInstance(params).withBasicAuth('origin-user', 'origin-pass')
+		// A stale, caller-supplied proxy header must neither replace the route's credentials
+		// nor reach the service via a tunnel, direct connection or redirect.
+		request.withHeader('pRoXy-Authorization', 'Basic stale')
+		def response = verb == 'post' ? new Redirections(new Retry(request)).connect() : request.connect()
+		assert !request.toString().toLowerCase(Locale.ROOT).contains('proxy-authorization')
+		assert !request.toString().contains('stale')
 		if (mode in ['wrong', 'disabled']) {
 			assert response.code() == 407
 		} else {
 			assert response.code() == 200
-			assert response.text() == 'from origin'
+			if (verb != 'head') assert response.text() == 'from origin'
 		}
-	}
-
-	private static void fetch(String url, Proxy proxy) {
-		def response = new Get(
-			url: new URI(url).toURL(), proxy: proxy,
-			connectTimeout: 5000, readTimeout: 10000
-		).withBasicAuth('origin-user', 'origin-pass').connect()
-		assert response.code() == 200
-		assert response.text() == 'from origin'
 	}
 }

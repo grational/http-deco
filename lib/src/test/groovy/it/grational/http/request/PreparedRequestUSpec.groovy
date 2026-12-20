@@ -68,4 +68,14 @@ class PreparedRequestUSpec extends Specification {
 			redirected.options().followRedirects == false
 			StandardRequest.getConstructor() != null
 	}
+
+	def 'proxy credentials never become origin headers, even with mixed casing or a direct route'() {
+		given:
+			def supplied = ['Proxy-Authorization': 'stale', Authorization: 'Bearer service']
+			def request = new Get(url: TARGET, headers: supplied, proxy: Proxy.NO_PROXY)
+				.withHeader('pRoXy-aUtHoRiZaTiOn', 'manual')
+		expect:
+			request.prepare().headers() == [Authorization: 'Bearer service']
+			supplied['Proxy-Authorization'] == 'stale'
+	}
 }
