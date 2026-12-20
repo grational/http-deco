@@ -43,6 +43,17 @@ abstract class StandardRequest implements HttpRequest, Cloneable {
 	private static final String urlPattern =
 		$/(?<protocol>[^:]{3,})://(?:[^/?#]*@)?(?<residual>.*)/$
 
+	protected StandardRequest() {}
+
+	protected StandardRequest(String method, ValidParameters args) {
+		this.method = method
+		this.url = args.url
+		this.proxy = args.proxy
+		this.parameters = args.options
+		this.charset = parameters.charset ?: Constants.defaultCharset
+		assignBody(args.payload)
+	}
+
 	@groovy.transform.CompileStatic
 	protected StandardRequest copyForRedirect() {
 		StandardRequest copy = (StandardRequest) super.clone()
@@ -109,8 +120,6 @@ abstract class StandardRequest implements HttpRequest, Cloneable {
 
 	/** Keep a snapshot for signing and for subsequent attempts. */
 	protected void assignBody(Map params) {
-		if (params.containsKey('bytes'))
-			throw new IllegalArgumentException('Use body for binary content. The bytes parameter is unsupported.')
 		def content = params.body
 		if (content instanceof byte[]) {
 			binaryBody = Arrays.copyOf(content, content.length)
@@ -250,9 +259,13 @@ abstract class StandardRequest implements HttpRequest, Cloneable {
 		String key,
 		def value
 	) {
-		if ( !this.parameters )
-			this.parameters = [:]
-		this.parameters << [(key): value]
+		def checked = ValidParameters.option(key, value)
+		if (key == 'proxy')
+			proxy = checked
+		else
+			parameters[key] = checked
+		if (key == 'charset')
+			charset = value ?: Constants.defaultCharset
 		return this
 	}
 

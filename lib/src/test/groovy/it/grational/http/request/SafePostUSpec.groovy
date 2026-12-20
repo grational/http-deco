@@ -27,8 +27,9 @@ class SafePostUSpec extends Specification {
 		given:
 			server.stubFor(post(urlEqualTo('/order')).willReturn(
 				aResponse().withStatus(status).withBody('already handled')))
-			def request = type.newInstance(url: target, body: 'data', map: [id: 42],
-				form: [id: '42'], proxy: Proxy.NO_PROXY)
+			def input = [url: target, proxy: Proxy.NO_PROXY]
+			def content = [(Post): [body: 'data'], (JsonPost): [map: [id: 42]], (FormUrlencodedPost): [form: [id: '42']]]
+			def request = type.newInstance(input + content[type])
 
 		when:
 			def response = new Retry(request, 3, { n, max -> assert false }).connect()
