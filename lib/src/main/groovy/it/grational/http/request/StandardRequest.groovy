@@ -9,12 +9,7 @@ import it.grational.http.shared.Constants
 
 import java.util.regex.Matcher
 
-/**
- * StandardRequest
- * This class is not instantiable since it requires some members to be defined.
- * The subclasses Get/Head/Delete/Post/Put define what is needed and they
- * are, therefore, instantiable.
- */
+/** Common preparation for the built-in HTTP methods. */
 abstract class StandardRequest implements Preparable, Cloneable {
 
 	private PreparedRequest prepared

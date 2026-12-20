@@ -8,8 +8,6 @@ import java.time.Instant
 import java.time.ZoneOffset
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
-import java.util.regex.Pattern
-import java.util.regex.Matcher
 import static java.nio.charset.StandardCharsets.*
 
 class AwsSignV4 extends FunctionalRequest {
@@ -22,7 +20,6 @@ class AwsSignV4 extends FunctionalRequest {
 	private final String iso8601Date
 	private final String iso8601Timestamp
 
-	private static final Pattern ENCODED_CHARACTERS_PATTERN = ~/[+*]|%7E|%2F/
 	private static final String DIGEST_ALGORITHM = 'SHA-256'
 	private static final String HMAC_ALGORITHM = 'AWS4-HMAC-SHA256'
 	private static final String AWS4_REQUEST = 'aws4_request'
@@ -136,7 +133,7 @@ class AwsSignV4 extends FunctionalRequest {
 			.findAll { k, v -> k ==~ /authority|content-type|host|x-amz-.*/ }.sort()
 		if (selected.containsKey('authority')) selected.remove('host')
 		String names = selected.keySet().join(';')
-		String canonical = String.join('\n', request.method(), awsUrlEncode(url.path ?: '/', true),
+		String canonical = String.join('\n', request.method(), canonicalPath(url),
 			encodedSortedQueryString(url),
 			selected.collect { k, v -> "${k}:${v.toString().trim().replaceAll(/ +/, ' ')}\n" }.join(),
 			names, hash)
@@ -167,46 +164,29 @@ class AwsSignV4 extends FunctionalRequest {
 			.format(Instant.now())
 	}
 
-	private String encodedSortedQueryString(URL url) {
+	private String canonicalPath(URL url) {
+		// Encode each segment separately. S3 objects keep the original escaping and empty segments.
+		(url.path ?: '/').split('/', -1).collect { segment ->
+			encode(service == AWS_S3_SERVICE ? decode(segment) : segment)
+		}.join('/')
+	}
+
+	private static String encodedSortedQueryString(URL url) {
 		if (!url.query) return ''
 		return url.query.split('&').collect { entry ->
 			String[] pair = entry.split('=', 2)
-			String key = URLDecoder.decode(pair[0].replace('+', '%2B'), 'UTF-8')
-			String value = pair.length == 1 ? '' : URLDecoder.decode(pair[1].replace('+', '%2B'), 'UTF-8')
-			awsUrlEncode(key) + '=' + awsUrlEncode(value)
-		}.sort().join('&')
+			[encode(decode(pair[0])), pair.length == 1 ? '' : encode(decode(pair[1]))]
+		}.sort { first, second ->
+			(first[0] <=> second[0]) ?: (first[1] <=> second[1])
+		}.collect { it.join('=') }.join('&')
 	}
 
-	private String awsUrlEncode (
-		String value,
-		Boolean path = false,
-		String encoding = UTF_8.name()
-	) {
-		if (!value) return ""
-
-		String encoded = URLEncoder.encode(value, encoding)
-
-		Matcher matcher = ENCODED_CHARACTERS_PATTERN.matcher(encoded)
-		StringBuffer buffer = new StringBuffer(encoded.length())
-
-		while (matcher.find()) {
-			String replacement = matcher.group(0)
-
-			if ("+".equals(replacement)) {
-				replacement = "%20"
-			} else if ("*".equals(replacement)) {
-				replacement = "%2A"
-			} else if ("%7E".equals(replacement)) {
-				replacement = "~"
-			} else if (path && "%2F".equals(replacement)) {
-				replacement = "/"
-			}
-
-			matcher.appendReplacement(buffer, replacement)
-		}
-
-		matcher.appendTail(buffer)
-		return buffer.toString()
+	private static String decode(String part) {
+		// In the request target a literal plus is data, unlike a form-encoded space.
+		URLDecoder.decode(part.replace('+', '%2B'), UTF_8.name())
 	}
 
+	private static String encode(String part) {
+		URLEncoder.encode(part, UTF_8.name()).replace('+', '%20').replace('*', '%2A').replace('%7E', '~')
+	}
 }

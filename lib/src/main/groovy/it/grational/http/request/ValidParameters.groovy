@@ -9,7 +9,8 @@ final class ValidParameters {
 	private static final List TIMEOUTS = ['connectTimeout', 'readTimeout']
 	private static final List FLAGS = ['followRedirects', 'allowUserInteraction', 'useCaches', 'insecure']
 	private static final List MAPS = ['headers', 'cookies']
-	private static final List OPTIONS = TIMEOUTS + FLAGS + MAPS + ['charset', 'proxy', 'transport', 'trust']
+	private static final Map TYPES = [charset: Charset, proxy: Proxy, transport: Transport, trust: TrustedCertificate]
+	private static final List OPTIONS = TIMEOUTS + FLAGS + MAPS + TYPES.keySet().toList()
 
 	final URL url
 	final Proxy proxy
@@ -53,13 +54,9 @@ final class ValidParameters {
 
 	static Object option(String key, Object value) {
 		checkKey(key, OPTIONS)
-		if (key == 'proxy' && value != null && !(value instanceof Proxy))
-			invalid(key)
 		if (value == null)
 			return null
-		if (key == 'trust' && !(value instanceof TrustedCertificate))
-			invalid(key)
-		if (key == 'transport' && !(value instanceof Transport))
+		if (TYPES.containsKey(key) && !TYPES[key].isInstance(value))
 			invalid(key)
 		if (key in FLAGS && !(value instanceof Boolean))
 			invalid(key)
@@ -73,8 +70,6 @@ final class ValidParameters {
 				invalid(key)
 			return new LinkedHashMap(value)
 		}
-		if (key == 'charset' && !(value instanceof Charset))
-			invalid(key)
 		return value
 	}
 

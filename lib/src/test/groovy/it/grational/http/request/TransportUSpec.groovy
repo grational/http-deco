@@ -46,4 +46,17 @@ class TransportUSpec extends Specification {
 		then:
 			thrown(IllegalArgumentException)
 	}
+
+	def 'S3 signing preserves escaped paths, repeated keys, plus signs and empty values'() {
+		given:
+			def address = 'https://example.invalid/x%20y/a%2Fb?a0&z=%3D&a=2&q=a+b&a=1'
+			def transport = { PreparedRequest request ->
+				new StoredResponse(request.url(), 200, [:], request.headers().Authorization.bytes)
+			} as Transport
+			def request = new Get(url: address, transport: transport)
+			def operation = new AwsSignV4(new Retry(request), 's3', 'eu-west-1', 'key', 'secret', '', null, '20240101T000000Z')
+		expect:
+			// Canonical query: a=1&a=2&a0=&q=a%2Bb&z=%3D
+			operation.connect().text().endsWith('Signature=06189c1a2df336dbc4e8a6e8b0683f7fa3799b781681c609df06bec645b5c609')
+	}
 }
