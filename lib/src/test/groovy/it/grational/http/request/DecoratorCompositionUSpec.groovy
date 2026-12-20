@@ -87,6 +87,6 @@ class DecoratorCompositionUSpec extends Specification {
 			reply.text() == 'done'
 			server.verify(1, postRequestedFor(urlEqualTo('/order')))
 			server.verify(1, getRequestedFor(urlEqualTo('/result')))
-			stored == '200\ndone'
+			CachedResponse.decode(stored).text() == 'done'
 	}
 }

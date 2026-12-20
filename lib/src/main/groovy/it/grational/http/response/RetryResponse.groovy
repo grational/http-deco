@@ -47,6 +47,7 @@ final class RetryResponse extends HttpResponse.StandardResponse {
 	@Override Boolean error() { resolve().error() }
 	@Override Throwable exception() { resolve().exception() }
 	@Override URL url() { resolve().url() }
+	@Override Map<String, List<String>> headers() { resolve().headers() }
 	@Override String header(String name) { resolve().header(name) }
 	@Override HttpCookie cookie(String name) { resolve().cookie(name) }
 

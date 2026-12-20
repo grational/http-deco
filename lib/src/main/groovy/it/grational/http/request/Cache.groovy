@@ -4,7 +4,6 @@ import java.time.Duration
 import static java.net.HttpURLConnection.*
 
 import it.grational.cache.CacheContainer
-import it.grational.http.response.Response
 import it.grational.http.response.HttpResponse
 
 /*
@@ -18,7 +17,6 @@ class Cache extends FunctionalRequest {
 	private final Closure missOperation
 	private final Boolean missOpBefore
 	private final Boolean cacheErrors
-	private final String separator = '\n'
 
 	Cache (
 		HttpRequest org,
@@ -40,7 +38,7 @@ class Cache extends FunctionalRequest {
 	public HttpResponse connect() {
 		HttpResponse response
 		if ( this.cacheContainer.valid(this.leaseTime) ) {
-			response = this.cachedResponse()
+			response = CachedResponse.decode(cacheContainer.content())
 		} else {
 			if ( this.missOpBefore )
 				this.missOperation()
@@ -50,10 +48,11 @@ class Cache extends FunctionalRequest {
 			// A later cache write or callback can fail before sending its own request.
 			// That failure says nothing about the request we just completed.
 			try {
-				// The cache format has no headers, so it cannot represent Location.
+				// A redirect is an intermediate step, never a cache hit for its destination.
 				if (!(response.code() in 300..<400) && (!response.error() || cacheErrors)) {
-					cacheContainer.write(joinedResponse(response))
-					response = cachedResponse()
+					String entry = CachedResponse.encode(response)
+					cacheContainer.write(entry)
+					response = CachedResponse.decode(entry)
 				}
 
 				if (!missOpBefore)
@@ -65,37 +64,4 @@ class Cache extends FunctionalRequest {
 
 		return response
 	}
-
-	private HttpResponse cachedResponse() {
-		List cacheLines = this.cacheLines()
-		return new HttpResponse.CustomResponse (
-			this.cachedCode(cacheLines),
-			this.cachedContent(cacheLines)
-		)
-	}
-
-	private List<String> cacheLines() {
-		this.cacheContainer
-			.content()
-			.readLines()
-	}
-
-	private Integer cachedCode(List lines) {
-		lines.first() as Integer
-	}
-
-	private ByteArrayInputStream cachedContent(List lines) {
-		new ByteArrayInputStream (
-			lines.drop(1).join(this.separator).getBytes()
-		)
-	}
-
-	private String joinedResponse(HttpResponse response) {
-		String.join (
-			this.separator,
-			response.code() as String,
-			response.text()
-		)
-	}
-
 }

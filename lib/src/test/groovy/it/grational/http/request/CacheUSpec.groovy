@@ -28,7 +28,7 @@ class CacheUSpec extends Specification {
 			response.text() >> { okResponse.content() }
 			response.bytes() >> { okResponse.content().bytes }
 		and:
-			def joinedResponse = joinedResponse(response)
+			String joinedResponse
 		and: 'a mocked standard get'
 			HttpRequest get = Mock()
 			get.connect() >> response
@@ -51,8 +51,8 @@ class CacheUSpec extends Specification {
 		then: '1 call is done to obtain the actual response the first time'
 			1 * cacheContainer.valid(_) >> false
 			1 * get.connect() >> response
-			1 * cacheContainer.write(joinedResponse)
-			1 * cacheContainer.content() >> joinedResponse
+			1 * cacheContainer.write(_) >> { String value -> joinedResponse = value }
+			0 * cacheContainer.content()
 		and:
 			actualResult.code() == HTTP_OK
 			actualResult.text() == okResponse.content()
@@ -107,9 +107,9 @@ class CacheUSpec extends Specification {
 			response.code() >> { koResponse.code() }
 			response.error() >> { true }
 			response.text() >> { koResponse.content() }
-			response.bytes() >> { koResponse.content().bytes }
+			response.bytes(false) >> { koResponse.content().bytes }
 		and:
-			def joinedResponse = joinedResponse(response)
+			String joinedResponse
 		and: 'a mocked standard get'
 			HttpRequest get = Mock()
 			get.connect() >> response
@@ -132,7 +132,7 @@ class CacheUSpec extends Specification {
 		then: '1 call is done to obtain the text the first time'
 			1 * cacheContainer.valid(_) >> false
 			1 * get.connect() >> response
-			0 * cacheContainer.write(joinedResponse)
+			0 * cacheContainer.write(_)
 		and:
 			actualResult.is(response)
 			actualResult.code() == HTTP_BAD_REQUEST
@@ -158,9 +158,9 @@ class CacheUSpec extends Specification {
 			response.code() >> { koResponse.code() }
 			response.error() >> { true }
 			response.text() >> { koResponse.content() }
-			response.bytes() >> { koResponse.content().bytes }
+			response.bytes(false) >> { koResponse.content().bytes }
 		and:
-			def joinedResponse = joinedResponse(response)
+			String joinedResponse
 		and: 'a mocked standard get'
 			HttpRequest get = Mock()
 			get.connect() >> response
@@ -188,11 +188,13 @@ class CacheUSpec extends Specification {
 		then: '1 call is done to obtain the text the first time'
 			1 * cacheContainer.valid(_) >> false
 			1 * get.connect() >> response
-			1 * cacheContainer.write(joinedResponse)
-			1 * cacheContainer.content() >> { joinedResponse }
+			1 * cacheContainer.write(_) >> { String value -> joinedResponse = value }
+			0 * cacheContainer.content()
 		and:
 			actualResult.code() == HTTP_BAD_REQUEST
-			actualResult.text() == koResponse.content()
+			actualResult.error()
+			actualResult.exception() instanceof IOException
+			actualResult.text(false) == koResponse.content()
 		and: 'the miss operation is executed once'
 			missCounter == 1
 
@@ -203,17 +205,9 @@ class CacheUSpec extends Specification {
 			1 * cacheContainer.content() >> joinedResponse
 		and:
 			cachedResult.code() == HTTP_BAD_REQUEST
-			cachedResult.text() == koResponse.content()
+			cachedResult.error()
+			cachedResult.text(false) == koResponse.content()
 		and: 'the miss operation has not been executed'
 			missCounter == 1
 	}
-
-	private String joinedResponse(HttpResponse response) {
-		String.join (
-			lineSeparator,
-			response.code() as String,
-			response.text()
-		)
-	}
-
 }

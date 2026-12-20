@@ -6,7 +6,7 @@ import groovy.json.JsonSlurper
 import static java.nio.charset.StandardCharsets.*
 import static it.grational.http.shared.Constants.*
 
-interface HttpResponse {
+interface HttpResponse extends ResponseHeaders {
 	URL url()
 	Integer code()
 	Boolean error()
@@ -25,6 +25,23 @@ interface HttpResponse {
 	<T> T jsonObject(Class<T> type, Charset charset, Boolean exceptions)
 
 	abstract class StandardResponse implements HttpResponse {
+		@Override
+		HttpCookie cookie(String name) {
+			for (entry in headers().entrySet()) {
+				if (!'Set-Cookie'.equalsIgnoreCase(entry.key) && !'Set-Cookie2'.equalsIgnoreCase(entry.key))
+					continue
+				for (String value in entry.value) {
+					try {
+						HttpCookie cookie = HttpCookie.parse(value).find { it.name == name }
+						if (cookie) return cookie
+					} catch (IllegalArgumentException ignored) {
+						// A malformed cookie must not hide valid entries in other headers.
+					}
+				}
+			}
+			return null
+		}
+
 		protected Integer code
 		protected Boolean error = false
 		protected Throwable exception

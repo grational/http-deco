@@ -85,20 +85,8 @@ class Response extends HttpResponse.StandardResponse {
 	}
 
 	@Override
-	HttpCookie cookie(String name) {
-		for (entry in connection.headerFields.entrySet()) {
-			if (!'Set-Cookie'.equalsIgnoreCase(entry.key) && !'Set-Cookie2'.equalsIgnoreCase(entry.key))
-				continue
-			for (String value in entry.value) {
-				try {
-					HttpCookie cookie = HttpCookie.parse(value).find { it.name == name }
-					if (cookie) return cookie
-				} catch (IllegalArgumentException ignored) {
-					// A malformed cookie must not hide valid entries in other headers.
-				}
-			}
-		}
-		return null
+	Map<String, List<String>> headers() {
+		connection.headerFields.findAll { key, values -> key != null }
 	}
 
 	@Override
