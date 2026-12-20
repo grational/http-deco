@@ -3,6 +3,10 @@ import groovy.lang.GroovySystem;
 import it.grational.http.request.BeforeSendRetry;
 import it.grational.http.request.FullRetry;
 import it.grational.http.request.Post;
+import it.grational.http.request.Patch;
+import it.grational.http.request.JsonPatch;
+import it.grational.http.request.PreparedRequest;
+import it.grational.http.request.HttpClientTransport;
 import it.grational.http.request.Retry;
 import it.grational.http.request.RetryPolicy;
 import it.grational.http.request.Put;
@@ -51,6 +55,28 @@ public final class Consumer {
 				throw new AssertionError("Binary round trip failed");
 			Post post = new Post(params);
 			Put put = new Put(params);
+			PreparedRequest prepared = post.prepare();
+			prepared.body()[0] = 55;
+			if (!Arrays.equals(prepared.body(), body) || !"POST".equals(prepared.method()))
+				throw new AssertionError("Prepared body was mutated");
+
+			Patch patch = new Patch(params);
+			if (patch.idempotent()) throw new AssertionError("PATCH cannot opt into retries by default");
+			if ("1.8".equals(System.getProperty("java.specification.version"))) {
+				try {
+					patch.connect();
+					throw new AssertionError("Java 8 cannot send a native PATCH");
+				} catch (UnsupportedOperationException expected) {
+					if (!expected.getMessage().contains("Java 11")) throw expected;
+				}
+			} else {
+				if (!Arrays.equals(body, patch.connect().bytes()) ||
+						!Arrays.equals(body, new Put(params).withParameter("transport", new HttpClientTransport()).connect().bytes()))
+					throw new AssertionError("Java HTTP client round trip failed");
+				String json = "{\"value\":42}";
+				if (!json.equals(new JsonPatch(url, json, Collections.emptyMap(), Proxy.NO_PROXY).connect().text()))
+					throw new AssertionError("JSON PATCH failed");
+			}
 			RetryPolicy policy = new FullRetry();
 			if (post.idempotent() || !put.idempotent() ||
 				!Arrays.equals(body, new Retry(post).connect().bytes()) ||

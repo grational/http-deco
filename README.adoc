@@ -2,7 +2,7 @@ image::images/logo-2x.png[width=800]
 
 ## **Introduction**
 
-`http-decò` is a library designed to make executing HTTP requests in JDK languages as easy as possible. It provides a concise and intuitive API for basic HTTP methods and advanced features such as automatic retries, request caching, and AWS authentication.
+`http-decò` is a library designed to make executing HTTP (Hypertext Transfer Protocol) requests in languages that run on Java as easy as possible. It provides a concise and intuitive application programming interface (API) for basic HTTP methods and advanced features such as automatic retries, request caching, and Amazon Web Services (AWS) authentication.
 
 **Features**
 
@@ -12,6 +12,7 @@ image::images/logo-2x.png[width=800]
 * GET
 * POST
 * PUT
+* PATCH (Java 11+, unreleased)
 * DELETE
 * HEAD
 ```
@@ -19,8 +20,9 @@ image::images/logo-2x.png[width=800]
 ## **Facilitating HTTP methods:**
 
 ```asciidoc
-* POST with JSON payload
+* POST with a JSON (JavaScript Object Notation) payload
 * PUT with JSON payload
+* PATCH with JSON payload (Java 11+, unreleased)
 * POST of type x-www-form-urlencoded
 ```
 
@@ -50,6 +52,15 @@ image::images/logo-2x.png[width=800]
 The http-decò library is available through JitPack. Groovy is an exported
 runtime dependency, so select the artifact matching the Groovy major used by
 your application.
+
+[NOTE]
+====
+This branch contains unreleased changes. The published 6.0.0 coordinates
+below refer to the previous implementation. To try the request validation,
+binary cache, transport selection, PATCH and certificate policies, build
+this branch locally with `./gradlew :lib:check -Pvariant=g3`, substituting
+the variant from the table. The tested archive is in `lib/build/g3/libs/`.
+====
 
 == Migrating from 5.x to 6.0.0
 
@@ -89,6 +100,22 @@ The equivalent Maven dependency goes in `pom.xml`.
 	<version>v6.0.0-g3</version>
 </dependency>
 ```
+
+=== Using scripts without Redis
+
+One `@Grab` still includes Jedis, the client used by `CacheRedis`.
+If a script uses only the other features, exclude Jedis on that script.
+
+```groovy
+@GrabResolver(name='jitpack', root='https://jitpack.io')
+@GrabExclude('redis.clients:jedis')
+@Grab('com.github.grational:http-deco:v6.0.0-g3')
+import it.grational.http.request.Get
+```
+
+In Gradle add `exclude group: 'redis.clients', module: 'jedis'` inside
+the dependency declaration. File caching works with this exclusion.
+Keep the dependency for `CacheRedis`.
 
 ## **Basic authentication**
 
@@ -147,32 +174,81 @@ import it.grational.http.request.*
 import it.grational.cache.*
 import java.time.Duration
 
-// Example of a GET request
-def response = new Get("https://www.google.com").connect()
+def profile = new Get(url: 'https://example.com/profile').connect()
 
-// Example of a POST request with JSON payload
-def json = [name: "John Doe", age: 30]
-response = new JsonPost (
-	url: "https://api.example.com/users",
-	map: [
-		name: 'John Doe',
-		age: 30
-	]
+def created = new JsonPost(
+	url: 'https://example.com/users',
+	map: [name: 'John Doe', age: 30]
 ).connect()
 
-// Usage example with automatic retry (3)
-def response = new Retry (
-   new Get("https://www.polito.it")
-)
-
-// Usage example with file caching limited to 5 minutes
-def response = new Cache (
-	new Get("https://www.polito.it"),
+def cached = new Cache(
+	new Retry(new Get(url: 'https://example.com/catalog')),
 	new CacheFile(),
 	Duration.ofMinutes(5)
 )
+def catalog = cached.connect().text()
 ```
 
+== Request options
+
+The map constructors accept `url` as a URL (Uniform Resource Locator) or
+a string. Pass options directly or inside `parameters`. A top-level option
+takes precedence. `withParameter` uses the same validation rules. Misspelled
+options such as `readTimout` fail before the first connection, with a hint
+to use `readTimeout`. Header names, cookies and application fields are
+independent of these rules.
+
+* `Post`, `Put` and `Patch` accept an optional `body` containing text or bytes.
+* `JsonPost`, `JsonPut` and `JsonPatch` accept exactly one of `map` (an object
+or array to serialize) and `json` (already serialized text). Use `map: [:]`
+or `map: []` for an empty object or array. `body` is rejected here.
+* `FormUrlencodedPost` accepts a `form` map.
+* The shared options are `headers`, `cookies`, `charset`, `proxy`,
+`connectTimeout`, `readTimeout`, `followRedirects`, `allowUserInteraction`,
+`useCaches`, `transport`, `trust` and `insecure`. Timeouts are nonnegative
+whole milliseconds. Zero leaves the timeout unlimited.
+
+== Transport selection and PATCH
+
+`UrlConnectionTransport` uses Java's `HttpURLConnection` and remains the
+default for the existing methods, including on Java 8. `Patch` and
+`JsonPatch` select `HttpClientTransport` automatically. They send a real
+PATCH on Java 11 or later. On Java 8 the built-in PATCH transport throws
+`UnsupportedOperationException` before opening a connection.
+
+```groovy
+import it.grational.http.request.*
+
+def change = new JsonPatch(url: endpoint, map: [enabled: true])
+def reply = new Retry(change).connect()
+
+def read = new Get(url: endpoint, transport: new HttpClientTransport())
+def result = new Redirections(read).connect()
+```
+
+`JsonPatch` serializes JSON and sets `application/json`. For a service that
+requires a specific patch format, pass its operations and override the
+media type with `withHeader('Content-Type', 'application/json-patch+json')`.
+
+The Java 11 transport uses HTTP/1.1 and buffers the entire reply. Its
+`readTimeout` bounds the whole exchange, including the body. It leaves
+redirects to `Redirections` and cannot mark an ambiguous failure as
+`BeforeSendException`. Leave `jdk.httpclient.enableAllMethodRetry` disabled.
+The transport rejects uploads if that system property enables implicit replay.
+For `useCaches`, `allowUserInteraction` or a SOCKS (Socket Secure) proxy, use the default
+transport. A plain authenticated HTTP proxy requires preemptive Basic
+authentication. The Java 11 transport supports an authenticated CONNECT
+tunnel, but rejects a simultaneous origin `Authorization` header before
+sending anything. Some Java runtimes discard that header when an
+authenticator is installed. Use `UrlConnectionTransport` for that combination
+on existing methods.
+
+A custom `Transport` implements `send(PreparedRequest)`. It receives
+`method()`, `url()`, `headers()`, `body()`, `options()` and `proxy()`.
+Header and option maps are read-only and `body()` returns a defensive copy.
+A missing entity is `null`. An empty upload is a zero-length byte array.
+The request builder remains mutable. Finish configuring it before sharing it
+and keep prepared headers private because they may contain credentials.
 
 == Sending binary data
 
@@ -213,8 +289,10 @@ that can redirect an upload.
 `AwsSignV4` signs the bytes sent by the wrapped request, including the actual
 text encoding. For Amazon Simple Storage Service (S3) the same SHA-256
 (Secure Hash Algorithm, 256-bit) digest goes into `X-Amz-Content-Sha256`.
-A non-default port is part of the signed host. Wrap the request directly
-in the signer before adding a retry policy.
+A non-default port is part of the signed host. The signer can wrap
+`Retry`, `Cache` and `Redirections` or sit inside them. Each send signs the method,
+destination and bytes for that attempt. After a 303 response to a POST,
+the signer signs the resulting GET with an empty body. The original request keeps its own headers and method.
 
 ```groovy
 import it.grational.http.request.AwsSignV4
@@ -254,7 +332,7 @@ receives the used and maximum attempt counts. The request supplies the timeouts.
 |===
 
 The built-in GET, HEAD, PUT and DELETE requests are idempotent. POST,
-`JsonPost`, `FormUrlencodedPost` and custom implementations of `HttpRequest`
+`JsonPost`, `FormUrlencodedPost`, PATCH, `JsonPatch` and custom implementations of `HttpRequest`
 default to false. A custom request can override `idempotent()`. The built-in
 decorators delegate this decision to the wrapped request.
 
@@ -307,8 +385,25 @@ before opening a new request. When passed to `Redirections`, the policy
 receives method-preserving redirects through the same response rule.
 The fluent configuration methods keep the outer decorator. Calling
 `withHeader` or `withBasicAuth` on a decorated request keeps its policy,
-signer and redirect limit. The text cache skips redirects because its
-storage format cannot retain the next address.
+signer and redirect limit.
+
+== Caching responses
+
+`Cache` stores status, error state, destination, response headers, cookies
+and exact bytes in a versioned text record. A cached error still throws on
+`text()` or `bytes()`. Pass `false` to read its body. The cache reconstructs
+an exception from the status, without serializing throwable objects.
+Old status-and-text entries remain readable with absent metadata. Older
+clients cannot read the new records. Use a separate key or directory during
+a mixed-version deployment.
+
+Redirects are never stored. By default errors are also excluded. Place
+`Cache` outside `Retry` to store the final result. If you explicitly cache
+errors inside `Retry`, a later attempt can hit the same cached error.
+Custom responses can implement `headers()` to expose all header values.
+Keep a distinct cache key or file per request and identity. Protect cached
+records as application data. They can contain sensitive query parameters
+and cookies even though address credentials are removed.
 
 == Following redirects
 
@@ -325,7 +420,7 @@ at the original address and follows at most three redirects by default.
 * A 303 switches to GET and drops the content and its headers. HEAD stays HEAD.
 * A 301, 302, 307 or 308 preserves the method. `Redirections` consults
 its own policy before resending. By default it returns the redirect
-unchanged for a POST. Use `new Redirections(post, new FullRetry())` only
+unchanged for a POST or PATCH. Use `new Redirections(post, new FullRetry())` only
 when resending to the new address is safe. `FullRetry` on a separate
 `Retry` decorator grants no such permission.
 * When scheme, host or port changes, only GET and HEAD may follow.
@@ -348,13 +443,50 @@ cookies across calls or redirects, the application may install its own
 `java.net.CookieManager` once at startup. Java then applies that manager
 to all connections in the process. The library leaves it in place.
 
-`withParameter('insecure', true)` skips certificate and hostname checks on
-this request's encrypted connections, including redirects. Use this only
-for isolated tests with trusted destinations. Java's default trust settings
-and hostname checks remain in effect for other requests.
+By default both transports validate the certificate and the host.
+To allow a particular expired or not-yet-valid server certificate, obtain
+that certificate through a trusted channel and limit the exception to the
+necessary time.
+
+```groovy
+import it.grational.http.request.*
+import java.security.cert.CertificateFactory
+import java.time.Duration
+
+def leaf = new File('server.crt').withInputStream {
+	CertificateFactory.getInstance('X.509').generateCertificate(it)
+}
+def exception = new TemporaryTrust(leaf, Duration.ofHours(24))
+def reply = new Get(url: endpoint, trust: exception).connect()
+```
+
+The exception only accepts this exact server certificate. The host must
+still match. A replacement certificate with the same public key fails.
+The deadline starts at construction and survives retries and reuse.
+After the deadline, further attempts fail until you remove or replace the policy.
+`new TrustedCertificate(leaf)` has no time limit. Both policies replace the
+normal trust checks for that request and stop cross-origin redirects.
+They require HTTPS (Hypertext Transfer Protocol Secure).
+
+`insecure: true` or `withParameter('insecure', true)` explicitly skips
+certificate and hostname verification for this request, including its
+redirects, on either transport. This includes self-signed, untrusted,
+expired, future-dated, revoked and mismatched certificates. It suspends
+even an explicit `trust` policy. Setting `insecure` back to `false` restores
+the policy, including its original deadline, or standard verification if
+none was specified. Other requests and process-wide defaults are unchanged.
+This mode removes server identity protection. Connection failures and
+protocol errors can still occur.
+
+```groovy
+def request = new Get(url: endpoint)
+def reply = request.withParameter('insecure', true).connect()
+request.withParameter('insecure', false)
+```
 
 == Authenticating through a proxy
 
+The following examples use the default `UrlConnectionTransport`.
 `withBasicAuth` supplies credentials to the destination. It still works on
 Java 8, including over HTTPS (Hypertext Transfer Protocol Secure), with no
 change to the application's startup options. Direct requests and proxies
@@ -475,13 +607,17 @@ binary payload and check that the origin never sees proxy credentials.
 
 All variants share one source tree. `gradle/variants.gradle` defines the
 Groovy, Java and Spock versions. Run Gradle on Java 17 or newer. Gradle
-compiles with Java 17 and runs tests on each variant's minimum Java version.
+compiles with Java 17. Tests load the actual multi-release Java archive
+(JAR) on each variant's minimum Java version. For Groovy 3 and 4, `check`
+also runs `testHttpClient` on Java 11 with the same JAR. Every variant runs
+`testWithoutRedis` in a separate process without Jedis.
 The Foojay resolver can provision missing Java installations.
 
 ```bash
-./gradlew :lib:test
-./gradlew :lib:test -Pvariant=g4
-./gradlew :lib:build -Pvariant=g3
+for variant in g3 g4 g5 g6
+do
+	./gradlew :lib:check -Pvariant="$variant" || exit 1
+done
 ```
 
 Local builds default to Groovy 6 and use separate `lib/build/gN` directories.
@@ -494,7 +630,7 @@ A separate Java project in `tools/consumer` resolves the library, compiles
 against it and runs on the minimum Java version. Run the tests sequentially
 because some test servers use fixed ports.
 
-`GetISpec` runs the certificate checks on the loopback interface. The
+`GetISpec` and `CertificateTrustISpec` run the certificate checks on the loopback interface. The
 test runtime's `keytool` creates an issuer, short-lived server certificates
 and a signed revocation list in a temporary directory. Tests cover a valid
 certificate, expiry, a wrong host, self-signing, an untrusted issuer,
