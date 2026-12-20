@@ -24,7 +24,7 @@ abstract class StandardRequest implements Preparable, Cloneable {
 	private static final String urlPattern =
 		$/(?<protocol>[^:]{3,})://(?:[^/?#]*@)?(?<residual>.*)/$
 
-	protected StandardRequest() {}
+	public StandardRequest() {}
 
 	protected StandardRequest(String method, ValidParameters args) {
 		this.method = method
@@ -35,10 +35,20 @@ abstract class StandardRequest implements Preparable, Cloneable {
 		assignBody(args.payload)
 	}
 
+	@groovy.transform.CompileStatic
+	protected StandardRequest copyForRedirect() {
+		StandardRequest copy = (StandardRequest) super.clone()
+		copy.parameters = new LinkedHashMap(parameters)
+		copy.parameters.headers = new LinkedHashMap((Map) (parameters.headers ?: [:]))
+		copy.parameters.cookies = new LinkedHashMap((Map) (parameters.cookies ?: [:]))
+		copy.parameters.followRedirects = false
+		return copy
+	}
+
 	@Override
 	@groovy.transform.CompileStatic
 	HttpRequest withPrepared(PreparedRequest request) {
-		StandardRequest copy = (StandardRequest) super.clone()
+		StandardRequest copy = copyForRedirect()
 		copy.@prepared = request
 		return copy
 	}
@@ -99,6 +109,12 @@ abstract class StandardRequest implements Preparable, Cloneable {
 		if (binaryBody != null)
 			return binaryBody
 		return body ? body.getBytes(charset) : null
+	}
+
+	protected void clearBody() {
+		body = null
+		binaryBody = null
+		parameters.headers = PreparedRequest.withoutEntityHeaders(parameters.headers)
 	}
 
 	protected void appendContentTypeCharset(Map headers = [:]) {

@@ -69,11 +69,16 @@ final class PreparedRequest {
 			headers = [:]
 		}
 		if (seeOther)
-			headers = headers.findAll { key, value ->
-				!key.toLowerCase(Locale.ROOT).startsWith('content-') && !key.equalsIgnoreCase('Transfer-Encoding')
-			}
+			headers = withoutEntityHeaders(headers)
 		return new PreparedRequest(seeOther && verb != 'HEAD' ? 'GET' : verb, target,
 			headers, seeOther ? null : content, settings, route, signer)
+	}
+
+	@PackageScope
+	static Map withoutEntityHeaders(Map headers) {
+		headers?.findAll { key, value ->
+			!key.toLowerCase(Locale.ROOT).startsWith('content-') && !key.equalsIgnoreCase('Transfer-Encoding')
+		}
 	}
 
 	private static boolean sameOrigin(URL first, URL second) {

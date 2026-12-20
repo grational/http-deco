@@ -1,6 +1,7 @@
 package it.grational.http.request
 
 import spock.lang.Specification
+import it.grational.test.RequestExtension
 import static java.nio.charset.StandardCharsets.ISO_8859_1
 
 class PreparedRequestUSpec extends Specification {
@@ -48,5 +49,23 @@ class PreparedRequestUSpec extends Specification {
 			prepared.url().userInfo == null
 			new Post(TARGET).prepare().body().length == 0
 			new Get(TARGET).prepare().body() == null
+	}
+
+	def 'Java subclasses retain the 6.0.0 extension points and isolated redirect copies'() {
+		given:
+			def upload = new RequestExtension(TARGET)
+			def wrapper = new RequestExtension.Decorator(upload)
+		when:
+			def redirected = upload.asGet().prepare()
+		then:
+			!wrapper.copy().is(wrapper)
+			wrapper.copy().prepare().method() == 'POST'
+			upload.prepare().headers()['Content-Type'] == 'application/octet-stream'
+			upload.prepare().body() == ([1, 2, 3] as byte[])
+			redirected.method() == 'GET'
+			redirected.body() == null
+			!redirected.headers().containsKey('Content-Type')
+			redirected.options().followRedirects == false
+			StandardRequest.getConstructor() != null
 	}
 }
