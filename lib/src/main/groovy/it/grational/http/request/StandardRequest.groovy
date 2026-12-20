@@ -160,6 +160,9 @@ abstract class StandardRequest implements Preparable, Cloneable {
 		def value
 	) {
 		def checked = ValidParameters.option(key, value)
+		if (key == 'trust' || key == 'insecure')
+			ValidParameters.checkTrust(url, key == 'trust' ? checked : parameters.trust,
+				key == 'insecure' ? checked : parameters.insecure)
 		if (key == 'proxy')
 			proxy = checked
 		else

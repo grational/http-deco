@@ -64,7 +64,7 @@ final class PreparedRequest {
 			return null
 		Map headers = fields
 		if (!sameOrigin(address, target)) {
-			if (signer || fields.containsKey('X-Amz-Date') || (!seeOther && !(verb in ['GET', 'HEAD'])))
+			if (signer || settings.trust || fields.containsKey('X-Amz-Date') || (!seeOther && !(verb in ['GET', 'HEAD'])))
 				return null
 			headers = [:]
 		}

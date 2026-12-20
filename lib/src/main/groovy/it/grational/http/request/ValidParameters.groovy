@@ -9,7 +9,7 @@ final class ValidParameters {
 	private static final List TIMEOUTS = ['connectTimeout', 'readTimeout']
 	private static final List FLAGS = ['followRedirects', 'allowUserInteraction', 'useCaches', 'insecure']
 	private static final List MAPS = ['headers', 'cookies']
-	private static final List OPTIONS = TIMEOUTS + FLAGS + MAPS + ['charset', 'proxy', 'transport']
+	private static final List OPTIONS = TIMEOUTS + FLAGS + MAPS + ['charset', 'proxy', 'transport', 'trust']
 
 	final URL url
 	final Proxy proxy
@@ -38,6 +38,7 @@ final class ValidParameters {
 		options = new LinkedHashMap(input.parameters ?: [:])
 		options.putAll(input.subMap(OPTIONS))
 		options.replaceAll { key, value -> option(key, value) }
+		checkTrust(url, options.trust, options.insecure)
 		proxy = options.remove('proxy')
 		payload = input.subMap(fields)
 		if (requireOne && (payload.size() != 1 || payload.values().first() == null))
@@ -56,6 +57,8 @@ final class ValidParameters {
 			invalid(key)
 		if (value == null)
 			return null
+		if (key == 'trust' && !(value instanceof TrustedCertificate))
+			invalid(key)
 		if (key == 'transport' && !(value instanceof Transport))
 			invalid(key)
 		if (key in FLAGS && !(value instanceof Boolean))
@@ -73,6 +76,11 @@ final class ValidParameters {
 		if (key == 'charset' && !(value instanceof Charset))
 			invalid(key)
 		return value
+	}
+
+	static void checkTrust(URL url, Object trust, Boolean insecure) {
+		if (trust != null && (url.protocol != 'https' || insecure))
+			throw new IllegalArgumentException("'trust' requires HTTPS and cannot be combined with 'insecure'")
 	}
 
 	private static void invalid(String key) {

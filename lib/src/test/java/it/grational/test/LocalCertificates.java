@@ -72,6 +72,8 @@ public final class LocalCertificates {
 	public String serverStore(String scenario) throws Exception {
 		X509Certificate leaf = valid;
 		if (scenario.equals("expired")) leaf = issue(LOOPBACK, "-10d", "1");
+		if (scenario.equals("future")) leaf = issue(LOOPBACK, "+2d", "5");
+		if (scenario.equals("expired-wrong")) leaf = issue("SAN=DNS:wrong.invalid", "-10d", "1");
 		if (scenario.equals("wrong.host")) leaf = issue("SAN=DNS:wrong.invalid", "-1d", "10");
 		X509Certificate[] chain = scenario.equals("self-signed")
 			? new X509Certificate[]{(X509Certificate) keys.getCertificate("server")}

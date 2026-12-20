@@ -20,6 +20,11 @@ final class UrlConnectionTransport implements Transport {
 		byte[] content = request.body()
 		Map parameters = request.options()
 		HttpURLConnection connection = openConnection(request, content != null)
+		if (parameters.trust != null) {
+			HttpsURLConnection secure = (HttpsURLConnection) connection
+			secure.setSSLSocketFactory(parameters.trust.context().socketFactory)
+			secure.instanceFollowRedirects = false
+		}
 		if (parameters.insecure && connection instanceof HttpsURLConnection)
 			insecure(connection)
 		connection.requestMethod = request.method()
@@ -31,7 +36,7 @@ final class UrlConnectionTransport implements Transport {
 			connection.allowUserInteraction = parameters.allowUserInteraction
 		if (parameters.containsKey('useCaches'))
 			connection.useCaches = parameters.useCaches
-		if (parameters.containsKey('followRedirects'))
+		if (!parameters.trust && parameters.containsKey('followRedirects'))
 			connection.instanceFollowRedirects = parameters.followRedirects
 
 		request.headers().each { key, value -> connection.setRequestProperty(key, value) }
