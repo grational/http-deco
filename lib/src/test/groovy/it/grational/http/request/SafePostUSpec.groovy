@@ -48,6 +48,39 @@ class SafePostUSpec extends Specification {
 			Post               | 422
 	}
 
+	def 'reading the #framing body Java discards from a #status to a #type.simpleName fails after one attempt'() {
+		given:
+			server.stubFor(any(urlEqualTo('/order')).willReturn(framing == 'chunked' ?
+				refusal(status) : refusal(status).withHeader('Content-Length', '13')))
+			def response = new Retry(type.newInstance(url: target, body: payload, proxy: Proxy.NO_PROXY),
+				new FullRetry(), 3, { n, max -> assert false }).connect()
+
+		expect:
+			response.code() == status
+			response.error()
+			response.header('X-Reason') == 'expired'
+
+		when:
+			response.text(false)
+
+		then:
+			def failure = thrown(IOException)
+			failure.message.contains('HttpClientTransport')
+			failure.cause instanceof HttpRetryException
+			server.verify(1, anyRequestedFor(urlEqualTo('/order')))
+
+		where:
+			type | status | framing
+			Post | 401    | 'chunked'
+			Post | 401    | 'fixed-length'
+			Post | 407    | 'chunked'
+			Put  | 401    | 'chunked'
+	}
+
+	private static refusal(int status) {
+		aResponse().withStatus(status).withHeader('X-Reason', 'expired').withBody('token expired')
+	}
+
 	def 'a lost response never duplicates a #kind POST even without a retry decorator'() {
 		given:
 			server.stubFor(post(urlEqualTo('/order')).willReturn(aResponse().withFault(EMPTY_RESPONSE)))

@@ -235,6 +235,10 @@ The Java 11 transport uses HTTP/1.1 and buffers the entire reply. Its
 redirects to `Redirections` and cannot mark an ambiguous failure as
 `BeforeSendException`. Leave `jdk.httpclient.enableAllMethodRetry` disabled.
 The transport rejects uploads if that system property enables implicit replay.
+It is also the transport to choose when you need the body of a 401 or 407
+reply to a POST or PUT. The default transport streams these uploads, and Java
+then discards that body: status and headers remain available, while reading
+the body throws an `IOException`.
 For `useCaches`, `allowUserInteraction` or a SOCKS (Socket Secure) proxy, use the default
 transport. For a Basic proxy and a separately authenticated destination,
 see <<Two credentials with HttpClientTransport>>.

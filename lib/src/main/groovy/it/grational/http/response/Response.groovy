@@ -73,6 +73,9 @@ class Response extends HttpResponse.StandardResponse {
 				if (code < HTTP_BAD_REQUEST) throw e
 				this.error = true
 				this.exception = e
+				// Java closes the connection when a streamed upload would need credentials.
+				if (e instanceof HttpRetryException)
+					throw new IOException("Java discarded the body of the ${code} reply to a streamed upload. Use HttpClientTransport to read it.", e)
 				result = this.connection.errorStream ?: new ByteArrayInputStream(new byte[0])
 			}
 		}
